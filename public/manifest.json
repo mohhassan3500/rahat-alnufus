@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "راحة النفوس والقلوب (ب)",
+  "short_name": "راحة النفوس",
+  "description": "تطبيق روحاني هادئ للاستماع وإدارة الأذكار والأدعية والحكم والأحاديث والوسائط الدينية المهدئة للقلب.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#156C36",
+  "background_color": "#F6F7F4",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
