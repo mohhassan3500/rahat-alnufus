@@ -9,6 +9,7 @@ const ICON_PATHS: Record<Category['iconKey'], string> = {
   reflections: '/icon-192.png',
   adhkar: '/icon-192.png',
   names: '/icon-192.png',
+  quran_duas: '/icon-192.png',
   custom: '/src/assets/images/icon_custom_1796594031378.jpg',
 };
 
@@ -35,6 +36,7 @@ export function CategoryIcon({ category, size = 'md' }: CategoryIconProps) {
     failed ||
     category.iconKey === 'adhkar' ||
     category.iconKey === 'names' ||
+    category.iconKey === 'quran_duas' ||
     (category.iconKey === 'custom' && category.color !== 'teal');
 
   return (

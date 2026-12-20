@@ -138,6 +138,7 @@ export interface Category {
     | 'reflections'
     | 'adhkar'
     | 'names'
+    | 'quran_duas'
     | 'custom';
   isDefault: boolean;
   createdAt: number;
@@ -181,15 +182,6 @@ export const DEFAULT_CATEGORIES: Category[] = [
     createdAt: 3,
   },
   {
-    id: 'grief_remembrance',
-    name: 'رثاء الاحبة',
-    subtitle: 'دعاء وذكر لمن فقدناهم من الأحبة',
-    color: 'rose',
-    iconKey: 'custom',
-    isDefault: true,
-    createdAt: 4,
-  },
-  {
     id: 'teachings',
     name: 'تعاليم',
     subtitle: 'تعاليم إسلامية وأخلاق نبوية',
@@ -200,7 +192,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
   },
   {
     id: 'sad_peaceful_audio',
-    name: 'موسيقى حزينة',
+    name: 'رثاء',
     subtitle: 'ألحان وناي هادئ ومؤثر للاسترخاء',
     color: 'purple',
     iconKey: 'custom',
@@ -251,6 +243,15 @@ export const DEFAULT_CATEGORIES: Category[] = [
     iconKey: 'names',
     isDefault: true,
     createdAt: 11,
+  },
+  {
+    id: 'quran_duas',
+    name: 'أدعية قرآنية',
+    subtitle: 'أدعية من كتاب الله مرتبة حسب ترتيب المصحف بصوت الشيخ ماهر المعيقلي',
+    color: 'teal',
+    iconKey: 'quran_duas',
+    isDefault: true,
+    createdAt: 12,
   },
 ];
 

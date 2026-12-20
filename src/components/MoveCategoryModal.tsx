@@ -28,7 +28,8 @@ export function MoveCategoryModal({
       c.id !== 'archive' &&
       c.id !== 'reflections' &&
       c.id !== 'adhkar_prayers' &&
-      c.id !== 'allah_names',
+      c.id !== 'allah_names' &&
+      c.id !== 'quran_duas',
   );
 
   const handleSelectTarget = async (targetCategoryId: string) => {

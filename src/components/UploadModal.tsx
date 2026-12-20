@@ -128,7 +128,7 @@ export function UploadModal({
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   const TEXT_ONLY_IDS = useMemo(
-    () => new Set(['reflections', 'adhkar_prayers', 'allah_names']),
+    () => new Set(['reflections', 'adhkar_prayers', 'allah_names', 'quran_duas']),
     [],
   );
 

@@ -35,7 +35,11 @@ const BACKUP_CATEGORIES_KEY = 'raha_backup_categories_v1';
 const BACKUP_LINK_MEDIA_KEY = 'raha_backup_link_media_v1';
 const USER_DELETED_IDS_KEY = 'raha_user_deleted_ids_v1';
 const USER_DELETED_PERMANENT_KEY = 'raha_user_deleted_permanent_ids_v1';
-const DELETED_DEFAULT_CATEGORY_IDS = new Set(['general_inbox', 'favorites']);
+const DELETED_DEFAULT_CATEGORY_IDS = new Set([
+  'general_inbox',
+  'favorites',
+  'grief_remembrance',
+]);
 
 // In-memory fallback only when IndexedDB itself is completely unavailable
 let memoryCategories: Category[] = [];
@@ -255,6 +259,9 @@ function getSafeRestoreTargetId(record: StoredMediaRecord): string {
       : record.originalCategoryId && record.originalCategoryId !== 'archive'
         ? record.originalCategoryId
         : 'archive';
+  if (candidate === 'grief_remembrance') {
+    return 'sad_peaceful_audio';
+  }
   if (DELETED_DEFAULT_CATEGORY_IDS.has(candidate)) {
     return 'archive';
   }
@@ -2417,7 +2424,7 @@ export function inferCategoryFromFilename(fileName: string, title?: string): str
     return 'quran_verses';
   }
   if (/رثاء|فقيد|ميت|رحيل|أحبة|احبة|grief|mourning/i.test(text)) {
-    return 'grief_remembrance';
+    return 'sad_peaceful_audio';
   }
   if (/تعاليم|أخلاق|اخلاق|علم|سنة|sunnah|teachings|islamic/i.test(text)) {
     return 'teachings';
@@ -2581,5 +2588,130 @@ export async function seedQuranRemembrancesIfNeeded(): Promise<void> {
 }
 
 export async function seedSampleDefaultFilesIfNeeded(): Promise<void> {}
+
+export async function migrateLegacyGriefCategory(): Promise<number> {
+  const LEGACY_ID = 'grief_remembrance';
+  const TARGET_ID = 'sad_peaceful_audio';
+  const TARGET_NAME = 'رثاء';
+
+  // Migrate in-memory fallback if active
+  if (useMemoryFallback) {
+    let moved = 0;
+    memoryCategories = memoryCategories.filter((c) => c.id !== LEGACY_ID);
+    memoryMedia = memoryMedia.map((item) => {
+      if (item.categoryId === LEGACY_ID || item.originalCategoryId === LEGACY_ID) {
+        if (item.categoryId === LEGACY_ID) moved += 1;
+        return {
+          ...item,
+          categoryId: item.categoryId === LEGACY_ID ? TARGET_ID : item.categoryId,
+          originalCategoryId:
+            item.originalCategoryId === LEGACY_ID ? TARGET_ID : item.originalCategoryId,
+          originalCategoryName:
+            item.originalCategoryId === LEGACY_ID ? TARGET_NAME : item.originalCategoryName,
+        };
+      }
+      return item;
+    });
+    memoryArchive = memoryArchive.map((item) => {
+      if (item.categoryId === LEGACY_ID || item.originalCategoryId === LEGACY_ID) {
+        return {
+          ...item,
+          categoryId: item.categoryId === LEGACY_ID ? TARGET_ID : item.categoryId,
+          originalCategoryId:
+            item.originalCategoryId === LEGACY_ID ? TARGET_ID : item.originalCategoryId,
+          originalCategoryName:
+            item.originalCategoryId === LEGACY_ID ? TARGET_NAME : item.originalCategoryName,
+        };
+      }
+      return item;
+    });
+    return moved;
+  }
+
+  try {
+    // Also clean localStorage mirrors
+    try {
+      const mirroredLinks = readMirroredLinkMedia();
+      let mirrorChanged = false;
+      const updatedLinks = mirroredLinks.map((rec) => {
+        if (rec.categoryId === LEGACY_ID || rec.originalCategoryId === LEGACY_ID) {
+          mirrorChanged = true;
+          return {
+            ...rec,
+            categoryId: rec.categoryId === LEGACY_ID ? TARGET_ID : rec.categoryId,
+            originalCategoryId:
+              rec.originalCategoryId === LEGACY_ID ? TARGET_ID : rec.originalCategoryId,
+            originalCategoryName:
+              rec.originalCategoryId === LEGACY_ID ? TARGET_NAME : rec.originalCategoryName,
+          };
+        }
+        return rec;
+      });
+      if (mirrorChanged) {
+        localStorage.setItem(BACKUP_LINK_MEDIA_KEY, JSON.stringify(updatedLinks));
+      }
+      const mirroredCats = readMirroredCategories();
+      const filteredCats = mirroredCats.filter((c) => c.id !== LEGACY_ID);
+      if (filteredCats.length !== mirroredCats.length) {
+        localStorage.setItem(BACKUP_CATEGORIES_KEY, JSON.stringify(filteredCats));
+      }
+    } catch {
+      // Ignore mirror error
+    }
+
+    const db = await getDb();
+    const hasMeta = db.objectStoreNames.contains(STORE_META);
+    const stores = hasMeta
+      ? [STORE_CATEGORIES, STORE_MEDIA, STORE_ARCHIVE, STORE_META]
+      : [STORE_CATEGORIES, STORE_MEDIA, STORE_ARCHIVE];
+
+    return await new Promise<number>((resolve) => {
+      let moved = 0;
+      const tx = createWriteTx(db, stores);
+      const catStore = tx.objectStore(STORE_CATEGORIES);
+      const mediaStore = tx.objectStore(STORE_MEDIA);
+      const archiveStore = tx.objectStore(STORE_ARCHIVE);
+      const metaStore = hasMeta ? tx.objectStore(STORE_META) : null;
+
+      // Remove stale category entry if present
+      catStore.delete(LEGACY_ID);
+
+      const migrateStore = (store: IDBObjectStore, countActive: boolean) => {
+        const cursorReq = store.openCursor();
+        cursorReq.onsuccess = (event) => {
+          const cursor = (event.target as IDBRequest<IDBCursorWithValue | null>).result;
+          if (!cursor) return;
+          const rec = cursor.value as StoredMediaRecord;
+          if (rec && (rec.categoryId === LEGACY_ID || rec.originalCategoryId === LEGACY_ID)) {
+            if (countActive && rec.categoryId === LEGACY_ID) {
+              moved += 1;
+            }
+            const nextRec: StoredMediaRecord = {
+              ...rec,
+              categoryId: rec.categoryId === LEGACY_ID ? TARGET_ID : rec.categoryId,
+              originalCategoryId:
+                rec.originalCategoryId === LEGACY_ID ? TARGET_ID : rec.originalCategoryId,
+              originalCategoryName:
+                rec.originalCategoryId === LEGACY_ID ? TARGET_NAME : rec.originalCategoryName,
+            };
+            cursor.update(nextRec);
+          }
+          cursor.continue();
+        };
+      };
+
+      migrateStore(mediaStore, true);
+      if (metaStore) migrateStore(metaStore, false);
+      migrateStore(archiveStore, false);
+
+      tx.oncomplete = () => resolve(moved);
+      tx.onerror = () => resolve(0);
+      tx.onabort = () => resolve(0);
+    });
+  } catch {
+    return 0;
+  }
+}
+
 
 

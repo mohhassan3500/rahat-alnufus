@@ -41,6 +41,7 @@ import {
   getMediaBlobById,
   getMediaByCategory,
   hasPendingWrites,
+  migrateLegacyGriefCategory,
   moveMediaToCategory,
   recoverAllLocalData,
   requestPersistentStorage,
@@ -60,6 +61,8 @@ import { ReflectionsView } from './components/ReflectionsView';
 import { ADHKAR_TOTAL_COUNT, AdhkarView } from './components/AdhkarView';
 import { NAMES_TOTAL_COUNT, NamesView } from './components/NamesView';
 import { HADITHS_TOTAL_COUNT } from './components/HadithsSection';
+import { WISDOM_TOTAL_COUNT } from './components/WisdomSection';
+import { QURAN_DUAS_TOTAL_COUNT, QuranDuasView } from './components/QuranDuasView';
 import { BatchUploadEntry, UploadModal, UploadModalMode } from './components/UploadModal';
 import { getTotalReflectionsCount } from './data/reflections';
 import {
@@ -386,9 +389,14 @@ export default function App() {
     (async () => {
       await seedSampleDefaultFilesIfNeeded();
       const rec = await recoverAllLocalData();
+      const migratedGrief = await migrateLegacyGriefCategory();
       await seedQuranRemembrancesIfNeeded();
       await syncMediaToArchive();
       await refreshHomeData();
+
+      if (migratedGrief > 0) {
+        showToast(`تم نقل (${migratedGrief}) عنصر إلى قسم «رثاء»`);
+      }
 
       const totalRecovered =
         rec.recoveredFromArchive +
@@ -413,7 +421,8 @@ export default function App() {
       if (
         selectedCategoryId === 'reflections' ||
         selectedCategoryId === 'adhkar_prayers' ||
-        selectedCategoryId === 'allah_names'
+        selectedCategoryId === 'allah_names' ||
+        selectedCategoryId === 'quran_duas'
       ) {
         setCategoryItems([]);
       } else {
@@ -875,6 +884,19 @@ export default function App() {
               onBackHome={() => setSelectedCategoryId(null)}
               onToast={showToast}
             />
+          ) : activeCategory.id === 'quran_duas' ? (
+            <QuranDuasView
+              onBackHome={() => setSelectedCategoryId(null)}
+              onToast={showToast}
+              onBeforePlayAudio={() => {
+                stopOpeningAyah();
+                if (searchAudioRef.current) {
+                  searchAudioRef.current.pause();
+                  setSearchPlaying(false);
+                }
+              }}
+              stopAudioSignal={stopReflectionAudioSignal}
+            />
           ) : (
             <CategoryView
             category={activeCategory}
@@ -1196,9 +1218,15 @@ export default function App() {
                                   ? count > 0
                                     ? `${HADITHS_TOTAL_COUNT} حديث · ${count} مقطع`
                                     : `${HADITHS_TOTAL_COUNT} حديث`
-                                  : count === 0
-                                    ? 'فارغ'
-                                    : `${count} مقطع`}
+                                  : cat.id === 'wisdom'
+                                    ? count > 0
+                                      ? `${WISDOM_TOTAL_COUNT} حكمة · ${count} مقطع`
+                                      : `${WISDOM_TOTAL_COUNT} حكمة`
+                                    : cat.id === 'quran_duas'
+                                      ? `${QURAN_DUAS_TOTAL_COUNT} دعاء`
+                                      : count === 0
+                                        ? 'فارغ'
+                                        : `${count} مقطع`}
                         </span>
                       </div>
 

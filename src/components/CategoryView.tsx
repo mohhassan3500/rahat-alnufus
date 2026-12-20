@@ -37,6 +37,7 @@ import { MoveCategoryModal } from './MoveCategoryModal';
 import { SleepCountdownBanner, SleepTimerModal } from './SleepTimer';
 import { UploadModalMode } from './UploadModal';
 import { HADITHS_TOTAL_COUNT, HadithsSection } from './HadithsSection';
+import { WISDOM_TOTAL_COUNT, WisdomSection } from './WisdomSection';
 
 function getEffectiveExternalUrl(item: MediaItem): string | undefined {
   if (item.externalUrl && item.externalUrl.trim()) return item.externalUrl.trim();
@@ -103,6 +104,7 @@ export function CategoryView({
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const isArchiveView = category.id === 'archive';
   const isHadithsView = category.id === 'hadiths';
+  const isWisdomView = category.id === 'wisdom';
   const [stopSpeechSignal, setStopSpeechSignal] = useState(0);
 
   // Sequential Auto-play state
@@ -630,6 +632,12 @@ export function CategoryView({
                   <span aria-hidden="true">·</span>
                   <span>{items.length} ملف محفوظ</span>
                 </>
+              ) : isWisdomView ? (
+                <>
+                  <span>{WISDOM_TOTAL_COUNT} حكمة وموعظة</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{items.length} ملف محفوظ</span>
+                </>
               ) : (
                 <>
                   <span>{items.length} ملف محفوظ</span>
@@ -712,7 +720,7 @@ export function CategoryView({
 
 
       {/* Filter Tabs & Sequential Auto-play Toggle */}
-      {(!isHadithsView || items.length > 0) && (
+      {((!isHadithsView && !isWisdomView) || items.length > 0) && (
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div
           className="inline-flex items-center gap-1 p-1 bg-stone-200/70 dark:bg-stone-800/80 rounded-xl"
@@ -830,7 +838,7 @@ export function CategoryView({
           جارٍ تحميل المقاطع المحفوظة...
         </div>
       ) : filteredItems.length === 0 ? (
-        isHadithsView && items.length === 0 ? null : (
+        (isHadithsView || isWisdomView) && items.length === 0 ? null : (
         <div className="bg-white dark:bg-[#171F1B] rounded-3xl border border-stone-200/80 dark:border-stone-800 p-8 sm:p-12 text-center space-y-4">
           <div className="w-14 h-14 rounded-2xl bg-[#F2F9F4] dark:bg-[#132219] text-[#156C36] dark:text-[#6EE79D] flex items-center justify-center mx-auto">
             <FileAudio className="w-6 h-6" />
@@ -1266,6 +1274,15 @@ export function CategoryView({
       {/* Authentic Hadith Cards inside «أحاديث» */}
       {isHadithsView && (
         <HadithsSection
+          onToast={onToast}
+          onBeforeSpeak={handleStopPlayback}
+          stopSignal={stopSpeechSignal}
+        />
+      )}
+
+      {/* Wisdom & Sermons Cards inside «حكم ومواعظ» */}
+      {isWisdomView && (
+        <WisdomSection
           onToast={onToast}
           onBeforeSpeak={handleStopPlayback}
           stopSignal={stopSpeechSignal}
