@@ -11,9 +11,22 @@ import {
 } from 'lucide-react';
 import namesJson from '../data/names.json';
 
+interface RawAllahNameItem {
+  id: number;
+  type: string;
+  category?: string;
+  name?: string;
+  title?: string;
+  meaning: string;
+  simplify: string;
+  action: string;
+  source: string;
+}
+
 export interface AllahNameItem {
   id: number;
   type: string;
+  category?: string;
   name: string;
   meaning: string;
   simplify: string;
@@ -21,7 +34,10 @@ export interface AllahNameItem {
   source: string;
 }
 
-const NAMES_ITEMS: AllahNameItem[] = namesJson as AllahNameItem[];
+const NAMES_ITEMS: AllahNameItem[] = (namesJson as RawAllahNameItem[]).map((item) => ({
+  ...item,
+  name: item.name ?? item.title ?? '',
+}));
 
 export const NAMES_TOTAL_COUNT = NAMES_ITEMS.length;
 
