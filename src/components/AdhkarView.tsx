@@ -32,14 +32,25 @@ const ADHKAR_ITEMS: DhikrJsonItem[] = adhkarJson as DhikrJsonItem[];
 
 export const ADHKAR_TOTAL_COUNT = ADHKAR_ITEMS.length;
 
-const SUB_TABS = [
+const BASE_SUB_TABS = [
   'الكل',
   'أذكار الصباح والمساء',
   'أذكار بعد الصلوات',
   'أوقات وأدعية مستجابة',
-] as const;
+];
 
-type SubTab = (typeof SUB_TABS)[number];
+const SUB_TABS: string[] = [
+  ...BASE_SUB_TABS,
+  ...Array.from(
+    new Set(
+      ADHKAR_ITEMS.map((item) => item.category).filter(
+        (cat) => !BASE_SUB_TABS.includes(cat),
+      ),
+    ),
+  ),
+];
+
+type SubTab = string;
 
 function loadCounters(): Record<number, number> {
   try {
