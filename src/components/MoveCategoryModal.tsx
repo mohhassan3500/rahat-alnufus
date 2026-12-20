@@ -23,7 +23,12 @@ export function MoveCategoryModal({
   if (!open || !item) return null;
 
   const destinationCategories = categories.filter(
-    (c) => c.id !== item.categoryId && c.id !== 'archive' && c.id !== 'reflections',
+    (c) =>
+      c.id !== item.categoryId &&
+      c.id !== 'archive' &&
+      c.id !== 'reflections' &&
+      c.id !== 'adhkar_prayers' &&
+      c.id !== 'allah_names',
   );
 
   const handleSelectTarget = async (targetCategoryId: string) => {

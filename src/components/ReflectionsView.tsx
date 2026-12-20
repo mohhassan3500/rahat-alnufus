@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Bookmark,
@@ -7,11 +7,16 @@ import {
   ChevronDown,
   ChevronUp,
   Lightbulb,
+  Loader2,
+  Pause,
+  Play,
   Plus,
   Search,
   Share2,
   Sparkles,
+  Square,
   Trash2,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
@@ -24,11 +29,15 @@ import {
   saveCustomReflections,
   saveFavoriteReflectionIds,
 } from '../data/reflections';
+import { formatDuration } from '../lib/storage';
+import { AyahAudioInfo, getReflectionAyahAudio } from '../lib/quranAudio';
 
 interface ReflectionsViewProps {
   onBackHome: () => void;
   onToast: (message: string) => void;
   onCountChange?: (totalCount: number) => void;
+  onBeforePlayAudio?: () => void;
+  stopAudioSignal?: number;
 }
 
 type FilterMode = 'all' | 'favorites' | ReflectionCategory;
@@ -53,6 +62,8 @@ export function ReflectionsView({
   onBackHome,
   onToast,
   onCountChange,
+  onBeforePlayAudio,
+  stopAudioSignal = 0,
 }: ReflectionsViewProps) {
   const [customItems, setCustomItems] = useState<ReflectionItem[]>(() =>
     loadCustomReflections(),
@@ -64,6 +75,97 @@ export function ReflectionsView({
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<FilterMode>('all');
   const [addModalOpen, setAddModalOpen] = useState(false);
+
+  // Quranic Ayah audio recitation state (Sheikh Maher Al-Muaiqly)
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [audioItemId, setAudioItemId] = useState<string | null>(null);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const [audioLoading, setAudioLoading] = useState(false);
+  const [audioCurrentTime, setAudioCurrentTime] = useState(0);
+  const [audioDuration, setAudioDuration] = useState(0);
+
+  const stopRecitation = useCallback(() => {
+    const el = audioRef.current;
+    if (el) {
+      el.pause();
+      try {
+        el.currentTime = 0;
+      } catch {
+        // Ignore seek error
+      }
+      el.removeAttribute('src');
+      el.load();
+    }
+    setAudioItemId(null);
+    setAudioPlaying(false);
+    setAudioLoading(false);
+    setAudioCurrentTime(0);
+    setAudioDuration(0);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      const el = audioRef.current;
+      if (el) {
+        el.pause();
+        el.removeAttribute('src');
+        el.load();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (stopAudioSignal > 0) {
+      stopRecitation();
+    }
+  }, [stopAudioSignal, stopRecitation]);
+
+  const handleToggleAyahAudio = async (item: ReflectionItem, info: AyahAudioInfo) => {
+    const el = audioRef.current;
+    if (!el) return;
+
+    // Toggle play/pause on the currently active card
+    if (audioItemId === item.id && el.getAttribute('src')) {
+      if (el.paused) {
+        onBeforePlayAudio?.();
+        setAudioLoading(true);
+        try {
+          await el.play();
+          setAudioPlaying(true);
+        } catch {
+          setAudioPlaying(false);
+          onToast('تعذر تشغيل التلاوة حالياً، يرجى التحقق من الاتصال بالإنترنت');
+        } finally {
+          setAudioLoading(false);
+        }
+      } else {
+        el.pause();
+        setAudioPlaying(false);
+      }
+      return;
+    }
+
+    // Stop any other audio in the app before starting this ayah
+    onBeforePlayAudio?.();
+
+    setAudioItemId(item.id);
+    setAudioPlaying(false);
+    setAudioLoading(true);
+    setAudioCurrentTime(0);
+    setAudioDuration(0);
+
+    el.src = info.url;
+    el.load();
+
+    try {
+      await el.play();
+      setAudioPlaying(true);
+    } catch {
+      setAudioPlaying(false);
+      setAudioLoading(false);
+      onToast('تعذر تشغيل التلاوة حالياً، يرجى التحقق من الاتصال بالإنترنت');
+    }
+  };
 
   // Add reflection form state
   const [newCategory, setNewCategory] = useState<ReflectionCategory>('tawheed');
@@ -194,6 +296,9 @@ export function ReflectionsView({
   };
 
   const handleDeleteCustom = (id: string) => {
+    if (audioItemId === id) {
+      stopRecitation();
+    }
     const updated = customItems.filter((item) => item.id !== id);
     setCustomItems(updated);
     saveCustomReflections(updated);
@@ -266,6 +371,41 @@ export function ReflectionsView({
 
   return (
     <div className="space-y-5">
+      <audio
+        ref={audioRef}
+        preload="none"
+        onWaiting={() => setAudioLoading(true)}
+        onCanPlay={() => setAudioLoading(false)}
+        onLoadedMetadata={() => {
+          if (audioRef.current && Number.isFinite(audioRef.current.duration)) {
+            setAudioDuration(audioRef.current.duration);
+          }
+        }}
+        onTimeUpdate={() => {
+          if (audioRef.current) {
+            setAudioCurrentTime(audioRef.current.currentTime);
+          }
+        }}
+        onPlay={() => {
+          setAudioPlaying(true);
+          setAudioLoading(false);
+        }}
+        onPause={() => {
+          setAudioPlaying(false);
+        }}
+        onEnded={() => {
+          setAudioPlaying(false);
+          setAudioCurrentTime(0);
+        }}
+        onError={() => {
+          if (audioRef.current?.getAttribute('src')) {
+            setAudioPlaying(false);
+            setAudioLoading(false);
+            onToast('تعذر تحميل تلاوة الآية، يرجى التحقق من الاتصال بالإنترنت');
+          }
+        }}
+      />
+
       {/* Warm Editorial Section Header */}
       <section className="rounded-3xl border border-[#E5D7C2] dark:border-[#3A3125] bg-gradient-to-br from-[#FAF6F0] via-[#F5EFE6] to-[#EFE3D2] dark:from-[#1D1914] dark:via-[#191612] dark:to-[#221C15] p-5 sm:p-6 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -391,6 +531,10 @@ export function ReflectionsView({
             const catMeta = REFLECTION_CATEGORY_META[item.category];
             const isFav = favoriteIds.has(item.id);
             const isExpanded = expandedIds.has(item.id);
+            const ayahAudio = getReflectionAyahAudio(item);
+            const isAudioActive = audioItemId === item.id;
+            const isAudioPlayingThis = isAudioActive && audioPlaying;
+            const isAudioLoadingThis = isAudioActive && audioLoading;
 
             return (
               <article
@@ -422,13 +566,109 @@ export function ReflectionsView({
 
                 {/* Verse / Hadith Frame (only when ayah/hadith text exists) */}
                 {item.verseOrHadith ? (
-                  <blockquote className="rounded-2xl border-r-4 border-[#C59B5F] bg-[#F7F1E7] dark:bg-[#231E18] px-4 py-3.5 sm:px-5 sm:py-4 space-y-2">
+                  <blockquote className="rounded-2xl border-r-4 border-[#C59B5F] bg-[#F7F1E7] dark:bg-[#231E18] px-4 py-3.5 sm:px-5 sm:py-4 space-y-2.5">
                     <p className="font-display text-lg sm:text-xl leading-loose text-[#322618] dark:text-[#F4E9D8]">
                       {item.verseOrHadith}
                     </p>
-                    <footer className="text-xs font-medium text-[#8B6A37] dark:text-[#E2BF84]">
-                      {item.reference}
+                    <footer className="flex items-center justify-between gap-2.5 flex-wrap">
+                      <span className="text-xs font-medium text-[#8B6A37] dark:text-[#E2BF84]">
+                        {item.reference}
+                      </span>
+
+                      {ayahAudio && (
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleAyahAudio(item, ayahAudio)}
+                          aria-label={
+                            isAudioPlayingThis
+                              ? `إيقاف مؤقت لتلاوة سورة ${ayahAudio.surahName} الآية ${ayahAudio.ayahNumber}`
+                              : `استمع للآية ${ayahAudio.ayahNumber} من سورة ${ayahAudio.surahName} بصوت الشيخ ماهر المعيقلي`
+                          }
+                          title={`الشيخ ماهر المعيقلي — سورة ${ayahAudio.surahName}: آية ${ayahAudio.ayahNumber}`}
+                          className={`min-h-[38px] px-3.5 rounded-xl border text-xs font-semibold transition-colors inline-flex items-center gap-1.5 shrink-0 ${
+                            isAudioPlayingThis
+                              ? 'bg-[#9B7238] border-[#9B7238] text-white dark:bg-[#C59B5F] dark:border-[#C59B5F] dark:text-[#1D170E]'
+                              : 'bg-white/90 dark:bg-[#2C241B] border-[#DECBAE] dark:border-[#4A3B28] text-[#7D5722] dark:text-[#F0CB8A] hover:bg-white dark:hover:bg-[#352B20]'
+                          }`}
+                        >
+                          {isAudioLoadingThis ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>جارٍ التحميل...</span>
+                            </>
+                          ) : isAudioPlayingThis ? (
+                            <>
+                              <Pause className="w-3.5 h-3.5" />
+                              <span>إيقاف مؤقت</span>
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="w-3.5 h-3.5" />
+                              <span>استمع للآية</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                     </footer>
+
+                    {ayahAudio && isAudioActive && (
+                      <div className="pt-2.5 mt-1 border-t border-[#E6D9C5] dark:border-[#3A3024] space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#7D633E] dark:text-[#D9C096]">
+                          <span className="font-medium truncate">
+                            الشيخ ماهر المعيقلي · سورة {ayahAudio.surahName} (آية {ayahAudio.ayahNumber})
+                          </span>
+                          <span className="tabular-nums shrink-0">
+                            {formatDuration(audioCurrentTime) || '0:00'} /{' '}
+                            {formatDuration(audioDuration) || '0:00'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleAyahAudio(item, ayahAudio)}
+                            aria-label={isAudioPlayingThis ? 'إيقاف مؤقت' : 'تشغيل'}
+                            className="min-h-[36px] px-3 rounded-lg bg-[#9B7238] hover:bg-[#845F2D] dark:bg-[#C59B5F] dark:text-[#1D170E] text-white text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition-colors"
+                          >
+                            {isAudioLoadingThis ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : isAudioPlayingThis ? (
+                              <Pause className="w-3.5 h-3.5" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5" />
+                            )}
+                            <span>{isAudioPlayingThis ? 'إيقاف مؤقت' : 'تشغيل'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={stopRecitation}
+                            aria-label="إيقاف التلاوة"
+                            className="min-h-[36px] px-3 rounded-lg border border-[#DECBAE] dark:border-[#4A3B28] bg-white dark:bg-[#2C241B] text-[#6E5023] dark:text-[#E5C185] text-xs font-semibold inline-flex items-center gap-1 shrink-0 hover:bg-[#FAF6F0] dark:hover:bg-[#352B20] transition-colors"
+                          >
+                            <Square className="w-3 h-3" />
+                            <span>إيقاف</span>
+                          </button>
+
+                          <input
+                            type="range"
+                            min={0}
+                            max={audioDuration || 100}
+                            step={0.1}
+                            value={Math.min(audioCurrentTime, audioDuration || 100)}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              setAudioCurrentTime(val);
+                              if (audioRef.current) {
+                                audioRef.current.currentTime = val;
+                              }
+                            }}
+                            aria-label="شريط تقدم التلاوة"
+                            className="flex-1 accent-[#9B7238] dark:accent-[#C59B5F] h-1.5 cursor-pointer min-w-[60px]"
+                          />
+                        </div>
+                      </div>
+                    )}
                   </blockquote>
                 ) : null}
 

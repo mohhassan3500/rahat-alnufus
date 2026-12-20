@@ -57,6 +57,8 @@ import { ConfirmDialog } from './components/ConfirmDialog';
 import { MoveCategoryModal } from './components/MoveCategoryModal';
 import { NewCategoryModal } from './components/NewCategoryModal';
 import { ReflectionsView } from './components/ReflectionsView';
+import { ADHKAR_TOTAL_COUNT, AdhkarView } from './components/AdhkarView';
+import { NAMES_TOTAL_COUNT, NamesView } from './components/NamesView';
 import { BatchUploadEntry, UploadModal, UploadModalMode } from './components/UploadModal';
 import { getTotalReflectionsCount } from './data/reflections';
 import {
@@ -123,6 +125,7 @@ export default function App() {
   const [reflectionsCount, setReflectionsCount] = useState<number>(() =>
     getTotalReflectionsCount(),
   );
+  const [stopReflectionAudioSignal, setStopReflectionAudioSignal] = useState(0);
 
   const handleUploadUnsavedChange = useCallback((hasUnsaved: boolean, isSaving: boolean) => {
     setUploadHasUnsaved(hasUnsaved);
@@ -210,6 +213,7 @@ export default function App() {
       searchAudioRef.current.pause();
       setSearchPlaying(false);
     }
+    setStopReflectionAudioSignal((n) => n + 1);
     if (resetSource) {
       openingSourceIdxRef.current = 0;
       const firstUrl = OPENING_AYAH_SOURCES[0];
@@ -405,7 +409,11 @@ export default function App() {
       setSearchActiveId(null);
       setSearchPlaying(false);
       stopOpeningAyah();
-      if (selectedCategoryId === 'reflections') {
+      if (
+        selectedCategoryId === 'reflections' ||
+        selectedCategoryId === 'adhkar_prayers' ||
+        selectedCategoryId === 'allah_names'
+      ) {
         setCategoryItems([]);
       } else {
         refreshCategoryItems(selectedCategoryId);
@@ -588,6 +596,7 @@ export default function App() {
     }
 
     stopOpeningAyah();
+    setStopReflectionAudioSignal((n) => n + 1);
 
     if (searchActiveId === item.id && audioEl.getAttribute('src')) {
       if (audioEl.paused) {
@@ -846,6 +855,24 @@ export default function App() {
               onBackHome={() => setSelectedCategoryId(null)}
               onToast={showToast}
               onCountChange={setReflectionsCount}
+              onBeforePlayAudio={() => {
+                stopOpeningAyah();
+                if (searchAudioRef.current) {
+                  searchAudioRef.current.pause();
+                  setSearchPlaying(false);
+                }
+              }}
+              stopAudioSignal={stopReflectionAudioSignal}
+            />
+          ) : activeCategory.id === 'adhkar_prayers' ? (
+            <AdhkarView
+              onBackHome={() => setSelectedCategoryId(null)}
+              onToast={showToast}
+            />
+          ) : activeCategory.id === 'allah_names' ? (
+            <NamesView
+              onBackHome={() => setSelectedCategoryId(null)}
+              onToast={showToast}
             />
           ) : (
             <CategoryView
@@ -1160,9 +1187,13 @@ export default function App() {
                         <span className={`text-xs font-medium tabular-nums ${theme.accentText}`}>
                           {cat.id === 'reflections'
                             ? `${reflectionsCount} خاطرة`
-                            : count === 0
-                              ? 'فارغ'
-                              : `${count} مقطع`}
+                            : cat.id === 'adhkar_prayers'
+                              ? `${ADHKAR_TOTAL_COUNT} ذكر`
+                              : cat.id === 'allah_names'
+                                ? `${NAMES_TOTAL_COUNT} اسم`
+                                : count === 0
+                                  ? 'فارغ'
+                                  : `${count} مقطع`}
                         </span>
                       </div>
 

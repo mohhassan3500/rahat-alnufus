@@ -127,9 +127,14 @@ export function UploadModal({
   const [importingUrl, setImportingUrl] = useState(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
+  const TEXT_ONLY_IDS = useMemo(
+    () => new Set(['reflections', 'adhkar_prayers', 'allah_names']),
+    [],
+  );
+
   const uploadableCategories = useMemo(
-    () => categories.filter((c) => c.id !== 'reflections'),
-    [categories],
+    () => categories.filter((c) => !TEXT_ONLY_IDS.has(c.id)),
+    [categories, TEXT_ONLY_IDS],
   );
 
   useEffect(() => {
@@ -138,7 +143,7 @@ export function UploadModal({
       setMode(initialMode);
       setStep(1);
       const safeInitial =
-        initialCategoryId && initialCategoryId !== 'reflections'
+        initialCategoryId && !TEXT_ONLY_IDS.has(initialCategoryId)
           ? initialCategoryId
           : 'archive';
       setSelectedCategoryId(safeInitial);

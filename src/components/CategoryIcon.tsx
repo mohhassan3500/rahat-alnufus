@@ -7,6 +7,8 @@ const ICON_PATHS: Record<Category['iconKey'], string> = {
   wisdom: '/src/assets/images/icon_wisdom_1796594030685.jpg',
   hadiths: '/src/assets/images/icon_hadiths_1796594031372.jpg',
   reflections: '/icon-192.png',
+  adhkar: '/icon-192.png',
+  names: '/icon-192.png',
   custom: '/src/assets/images/icon_custom_1796594031378.jpg',
 };
 
@@ -29,7 +31,11 @@ export function CategoryIcon({ category, size = 'md' }: CategoryIconProps) {
 
   // For custom categories with colors other than teal, tint a clean 3D geometric seal SVG
   // or apply subtle hue harmonizing around the generated celadon star seal.
-  const useTintedSvgFallback = failed || (category.iconKey === 'custom' && category.color !== 'teal');
+  const useTintedSvgFallback =
+    failed ||
+    category.iconKey === 'adhkar' ||
+    category.iconKey === 'names' ||
+    (category.iconKey === 'custom' && category.color !== 'teal');
 
   return (
     <div

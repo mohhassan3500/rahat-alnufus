@@ -130,7 +130,15 @@ export interface Category {
   name: string;
   subtitle: string;
   color: CategoryColorKey;
-  iconKey: 'remembrances' | 'supplications' | 'wisdom' | 'hadiths' | 'reflections' | 'custom';
+  iconKey:
+    | 'remembrances'
+    | 'supplications'
+    | 'wisdom'
+    | 'hadiths'
+    | 'reflections'
+    | 'adhkar'
+    | 'names'
+    | 'custom';
   isDefault: boolean;
   createdAt: number;
 }
@@ -225,6 +233,24 @@ export const DEFAULT_CATEGORIES: Category[] = [
     iconKey: 'reflections',
     isDefault: true,
     createdAt: 9,
+  },
+  {
+    id: 'adhkar_prayers',
+    name: 'الأذكار والأدعية',
+    subtitle: 'أذكار الصباح والمساء وبعد الصلوات وأوقات وأدعية مستجابة مع عدّاد تسبيح',
+    color: 'green',
+    iconKey: 'adhkar',
+    isDefault: true,
+    createdAt: 10,
+  },
+  {
+    id: 'allah_names',
+    name: 'أسماء الله الحسنى',
+    subtitle: 'تأمل معاني أسماء الله الحسنى بخط ذهبي مع التبسيط والخطوات العملية',
+    color: 'gold',
+    iconKey: 'names',
+    isDefault: true,
+    createdAt: 11,
   },
 ];
 
