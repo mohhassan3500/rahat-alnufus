@@ -45,6 +45,8 @@ const FILTER_OPTIONS: Array<{ id: FilterMode; label: string }> = [
   { id: 'amanah', label: REFLECTION_CATEGORY_META.amanah.label },
   { id: 'family_prophets', label: REFLECTION_CATEGORY_META.family_prophets.label },
   { id: 'qanaah', label: REFLECTION_CATEGORY_META.qanaah.label },
+  { id: 'dunya_akhirah', label: REFLECTION_CATEGORY_META.dunya_akhirah.label },
+  { id: 'iman_yaqeen', label: REFLECTION_CATEGORY_META.iman_yaqeen.label },
 ];
 
 export function ReflectionsView({
@@ -101,6 +103,7 @@ export function ReflectionsView({
         item.title,
         catLabel,
         item.surah || '',
+        item.sourceBook || '',
         item.verseOrHadith,
         item.reference,
         item.coreIdeaLabel || '',
@@ -150,16 +153,18 @@ export function ReflectionsView({
 
   const handleShare = async (item: ReflectionItem) => {
     const catLabel = REFLECTION_CATEGORY_META[item.category].label;
-    const parts = [
-      `«${item.title}» — ${catLabel}`,
-      '',
-      item.verseOrHadith,
-      `(${item.reference})`,
+    const parts = [`«${item.title}» — ${catLabel}`];
+    if (item.verseOrHadith) {
+      parts.push('', item.verseOrHadith, `(${item.reference})`);
+    } else if (item.sourceBook) {
+      parts.push('', `المصدر: ${item.sourceBook}`);
+    }
+    parts.push(
       '',
       `${item.coreIdeaLabel || 'الفكرة الأساسية'}: ${item.coreIdea}`,
       `التبسيط: ${item.simplification}`,
       `خطوة عملية: ${item.practicalStep}`,
-    ];
+    );
     if (item.alternativeReflection.scholar && item.alternativeReflection.text) {
       parts.push(
         '',
@@ -402,7 +407,11 @@ export function ReflectionsView({
                   </span>
 
                   <span className="text-xs text-[#8A7557] dark:text-[#BDA888] font-medium">
-                    {item.sourceType === 'ayah' ? 'آية قرآنية' : 'حديث نبوي'}
+                    {item.sourceType === 'book'
+                      ? item.sourceBook || 'من كتب الرقائق'
+                      : item.sourceType === 'ayah'
+                        ? 'آية قرآنية'
+                        : 'حديث نبوي'}
                   </span>
                 </div>
 
@@ -411,15 +420,17 @@ export function ReflectionsView({
                   {item.title}
                 </h2>
 
-                {/* Verse / Hadith Frame */}
-                <blockquote className="rounded-2xl border-r-4 border-[#C59B5F] bg-[#F7F1E7] dark:bg-[#231E18] px-4 py-3.5 sm:px-5 sm:py-4 space-y-2">
-                  <p className="font-display text-lg sm:text-xl leading-loose text-[#322618] dark:text-[#F4E9D8]">
-                    {item.verseOrHadith}
-                  </p>
-                  <footer className="text-xs font-medium text-[#8B6A37] dark:text-[#E2BF84]">
-                    {item.reference}
-                  </footer>
-                </blockquote>
+                {/* Verse / Hadith Frame (only when ayah/hadith text exists) */}
+                {item.verseOrHadith ? (
+                  <blockquote className="rounded-2xl border-r-4 border-[#C59B5F] bg-[#F7F1E7] dark:bg-[#231E18] px-4 py-3.5 sm:px-5 sm:py-4 space-y-2">
+                    <p className="font-display text-lg sm:text-xl leading-loose text-[#322618] dark:text-[#F4E9D8]">
+                      {item.verseOrHadith}
+                    </p>
+                    <footer className="text-xs font-medium text-[#8B6A37] dark:text-[#E2BF84]">
+                      {item.reference}
+                    </footer>
+                  </blockquote>
+                ) : null}
 
                 {/* Core Idea & Simplification */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
