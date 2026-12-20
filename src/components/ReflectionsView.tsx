@@ -41,6 +41,10 @@ const FILTER_OPTIONS: Array<{ id: FilterMode; label: string }> = [
   { id: 'quran', label: REFLECTION_CATEGORY_META.quran.label },
   { id: 'sabr', label: REFLECTION_CATEGORY_META.sabr.label },
   { id: 'tawbah', label: REFLECTION_CATEGORY_META.tawbah.label },
+  { id: 'tazkiyah', label: REFLECTION_CATEGORY_META.tazkiyah.label },
+  { id: 'amanah', label: REFLECTION_CATEGORY_META.amanah.label },
+  { id: 'family_prophets', label: REFLECTION_CATEGORY_META.family_prophets.label },
+  { id: 'qanaah', label: REFLECTION_CATEGORY_META.qanaah.label },
 ];
 
 export function ReflectionsView({
