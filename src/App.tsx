@@ -56,7 +56,9 @@ import { CategoryView } from './components/CategoryView';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { MoveCategoryModal } from './components/MoveCategoryModal';
 import { NewCategoryModal } from './components/NewCategoryModal';
+import { ReflectionsView } from './components/ReflectionsView';
 import { BatchUploadEntry, UploadModal, UploadModalMode } from './components/UploadModal';
+import { getTotalReflectionsCount } from './data/reflections';
 import {
   OPENING_AYAH_SOURCES,
   OPENING_AYAH_STORAGE_KEY,
@@ -118,6 +120,9 @@ export default function App() {
   const [pendingWritesCount, setPendingWritesCount] = useState(0);
   const [uploadHasUnsaved, setUploadHasUnsaved] = useState(false);
   const [uploadIsSaving, setUploadIsSaving] = useState(false);
+  const [reflectionsCount, setReflectionsCount] = useState<number>(() =>
+    getTotalReflectionsCount(),
+  );
 
   const handleUploadUnsavedChange = useCallback((hasUnsaved: boolean, isSaving: boolean) => {
     setUploadHasUnsaved(hasUnsaved);
@@ -400,7 +405,11 @@ export default function App() {
       setSearchActiveId(null);
       setSearchPlaying(false);
       stopOpeningAyah();
-      refreshCategoryItems(selectedCategoryId);
+      if (selectedCategoryId === 'reflections') {
+        setCategoryItems([]);
+      } else {
+        refreshCategoryItems(selectedCategoryId);
+      }
     } else {
       setCategoryItems([]);
     }
@@ -832,7 +841,14 @@ export default function App() {
         />
 
         {activeCategory ? (
-          <CategoryView
+          activeCategory.id === 'reflections' ? (
+            <ReflectionsView
+              onBackHome={() => setSelectedCategoryId(null)}
+              onToast={showToast}
+              onCountChange={setReflectionsCount}
+            />
+          ) : (
+            <CategoryView
             category={activeCategory}
             allCategories={categories}
             items={categoryItems}
@@ -855,7 +871,8 @@ export default function App() {
               refreshHomeData();
               if (selectedCategoryId) refreshCategoryItems(selectedCategoryId);
             }}
-          />
+            />
+          )
         ) : (
           <div className="space-y-6">
             {/* Search Bar at Top of Home Screen */}
@@ -1141,7 +1158,11 @@ export default function App() {
                       <div className="flex items-start justify-between gap-3 w-full">
                         <CategoryIcon category={cat} size="md" />
                         <span className={`text-xs font-medium tabular-nums ${theme.accentText}`}>
-                          {count === 0 ? 'فارغ' : `${count} مقطع`}
+                          {cat.id === 'reflections'
+                            ? `${reflectionsCount} خاطرة`
+                            : count === 0
+                              ? 'فارغ'
+                              : `${count} مقطع`}
                         </span>
                       </div>
 

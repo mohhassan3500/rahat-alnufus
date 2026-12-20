@@ -128,7 +128,7 @@ export function UploadModal({
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   const uploadableCategories = useMemo(
-    () => categories,
+    () => categories.filter((c) => c.id !== 'reflections'),
     [categories],
   );
 
@@ -137,7 +137,10 @@ export function UploadModal({
       thumbQueueTokenRef.current += 1;
       setMode(initialMode);
       setStep(1);
-      const safeInitial = initialCategoryId || 'archive';
+      const safeInitial =
+        initialCategoryId && initialCategoryId !== 'reflections'
+          ? initialCategoryId
+          : 'archive';
       setSelectedCategoryId(safeInitial);
       setSelectedMediaType(null);
       setPendingFiles([]);

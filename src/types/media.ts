@@ -8,7 +8,8 @@ export type CategoryColorKey =
   | 'teal'
   | 'rose'
   | 'indigo'
-  | 'olive';
+  | 'olive'
+  | 'gold';
 
 export interface CategoryTheme {
   key: CategoryColorKey;
@@ -111,6 +112,17 @@ export const CATEGORY_THEMES: Record<CategoryColorKey, CategoryTheme> = {
     accentBorder: 'border-[#4D5E22]/20 dark:border-[#BEF264]/25',
     swatchHex: '#4D7C0F',
   },
+  gold: {
+    key: 'gold',
+    labelAr: 'ذهبي كريمي دافئ',
+    cardBg: 'bg-[#FAF6F0] dark:bg-[#1E1A14]',
+    cardBorder: 'border-[#E5D7C2] dark:border-[#3E3325]',
+    iconBg: 'bg-[#F3EADF] dark:bg-[#2A231A]',
+    accentText: 'text-[#8A6530] dark:text-[#E5C185]',
+    accentBg: 'bg-[#9B7238] dark:bg-[#C59B5F]',
+    accentBorder: 'border-[#C59B5F]/30 dark:border-[#E5C185]/30',
+    swatchHex: '#C59B5F',
+  },
 };
 
 export interface Category {
@@ -118,7 +130,7 @@ export interface Category {
   name: string;
   subtitle: string;
   color: CategoryColorKey;
-  iconKey: 'remembrances' | 'supplications' | 'wisdom' | 'hadiths' | 'custom';
+  iconKey: 'remembrances' | 'supplications' | 'wisdom' | 'hadiths' | 'reflections' | 'custom';
   isDefault: boolean;
   createdAt: number;
 }
@@ -204,6 +216,15 @@ export const DEFAULT_CATEGORIES: Category[] = [
     iconKey: 'hadiths',
     isDefault: true,
     createdAt: 8,
+  },
+  {
+    id: 'reflections',
+    name: 'خواطر وتدبر',
+    subtitle: 'تأملات قرآنية ونبوية مع خطوات عملية وأقوال العلماء',
+    color: 'gold',
+    iconKey: 'reflections',
+    isDefault: true,
+    createdAt: 9,
   },
 ];
 

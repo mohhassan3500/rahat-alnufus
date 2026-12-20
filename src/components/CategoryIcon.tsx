@@ -6,6 +6,7 @@ const ICON_PATHS: Record<Category['iconKey'], string> = {
   supplications: '/src/assets/images/icon_supplications_1796594029976.jpg',
   wisdom: '/src/assets/images/icon_wisdom_1796594030685.jpg',
   hadiths: '/src/assets/images/icon_hadiths_1796594031372.jpg',
+  reflections: '/icon-192.png',
   custom: '/src/assets/images/icon_custom_1796594031378.jpg',
 };
 
