@@ -59,6 +59,7 @@ import { NewCategoryModal } from './components/NewCategoryModal';
 import { ReflectionsView } from './components/ReflectionsView';
 import { ADHKAR_TOTAL_COUNT, AdhkarView } from './components/AdhkarView';
 import { NAMES_TOTAL_COUNT, NamesView } from './components/NamesView';
+import { HADITHS_TOTAL_COUNT } from './components/HadithsSection';
 import { BatchUploadEntry, UploadModal, UploadModalMode } from './components/UploadModal';
 import { getTotalReflectionsCount } from './data/reflections';
 import {
@@ -1191,9 +1192,13 @@ export default function App() {
                               ? `${ADHKAR_TOTAL_COUNT} ذكر`
                               : cat.id === 'allah_names'
                                 ? `${NAMES_TOTAL_COUNT} اسم`
-                                : count === 0
-                                  ? 'فارغ'
-                                  : `${count} مقطع`}
+                                : cat.id === 'hadiths'
+                                  ? count > 0
+                                    ? `${HADITHS_TOTAL_COUNT} حديث · ${count} مقطع`
+                                    : `${HADITHS_TOTAL_COUNT} حديث`
+                                  : count === 0
+                                    ? 'فارغ'
+                                    : `${count} مقطع`}
                         </span>
                       </div>
 

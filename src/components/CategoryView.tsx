@@ -36,6 +36,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { MoveCategoryModal } from './MoveCategoryModal';
 import { SleepCountdownBanner, SleepTimerModal } from './SleepTimer';
 import { UploadModalMode } from './UploadModal';
+import { HADITHS_TOTAL_COUNT, HadithsSection } from './HadithsSection';
 
 function getEffectiveExternalUrl(item: MediaItem): string | undefined {
   if (item.externalUrl && item.externalUrl.trim()) return item.externalUrl.trim();
@@ -101,6 +102,8 @@ export function CategoryView({
   const [restoringAll, setRestoringAll] = useState(false);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const isArchiveView = category.id === 'archive';
+  const isHadithsView = category.id === 'hadiths';
+  const [stopSpeechSignal, setStopSpeechSignal] = useState(0);
 
   // Sequential Auto-play state
   const [autoPlayNext, setAutoPlayNext] = useState(true);
@@ -278,6 +281,7 @@ export function CategoryView({
   };
 
   const handleToggleItem = async (item: MediaItem) => {
+    setStopSpeechSignal((n) => n + 1);
     const extUrl = getEffectiveExternalUrl(item);
     const parsedLink = extUrl ? parseExternalMediaUrl(extUrl) : null;
     const localUrl = blobUrls[item.id];
@@ -619,10 +623,20 @@ export function CategoryView({
               {category.name}
             </h1>
             <p className="text-sm text-stone-600 dark:text-stone-300 mt-1">{category.subtitle}</p>
-            <div className="mt-1.5 text-xs text-stone-500 dark:text-stone-400 tabular-nums flex items-center gap-2">
-              <span>{items.length} ملف محفوظ</span>
-              <span aria-hidden="true">·</span>
-              <span>التخزين الدائم على جهازك</span>
+            <div className="mt-1.5 text-xs text-stone-500 dark:text-stone-400 tabular-nums flex items-center gap-2 flex-wrap">
+              {isHadithsView ? (
+                <>
+                  <span>{HADITHS_TOTAL_COUNT} حديث صحيح</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{items.length} ملف محفوظ</span>
+                </>
+              ) : (
+                <>
+                  <span>{items.length} ملف محفوظ</span>
+                  <span aria-hidden="true">·</span>
+                  <span>التخزين الدائم على جهازك</span>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -698,6 +712,7 @@ export function CategoryView({
 
 
       {/* Filter Tabs & Sequential Auto-play Toggle */}
+      {(!isHadithsView || items.length > 0) && (
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div
           className="inline-flex items-center gap-1 p-1 bg-stone-200/70 dark:bg-stone-800/80 rounded-xl"
@@ -752,6 +767,7 @@ export function CategoryView({
           <span>{autoPlayNext ? 'تشغيل متتالي: مفعل' : 'تشغيل متتالي: متوقف'}</span>
         </button>
       </div>
+      )}
 
       {/* Inline Audio Player Strip with Play / Pause / Stop (Only when audio uses native <audio>) */}
       {activeItem &&
@@ -814,6 +830,7 @@ export function CategoryView({
           جارٍ تحميل المقاطع المحفوظة...
         </div>
       ) : filteredItems.length === 0 ? (
+        isHadithsView && items.length === 0 ? null : (
         <div className="bg-white dark:bg-[#171F1B] rounded-3xl border border-stone-200/80 dark:border-stone-800 p-8 sm:p-12 text-center space-y-4">
           <div className="w-14 h-14 rounded-2xl bg-[#F2F9F4] dark:bg-[#132219] text-[#156C36] dark:text-[#6EE79D] flex items-center justify-center mx-auto">
             <FileAudio className="w-6 h-6" />
@@ -841,6 +858,7 @@ export function CategoryView({
             </button>
           )}
         </div>
+        )
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4">
           {filteredItems.map((item) => {
@@ -1243,6 +1261,15 @@ export function CategoryView({
             );
           })}
         </div>
+      )}
+
+      {/* Authentic Hadith Cards inside «أحاديث» */}
+      {isHadithsView && (
+        <HadithsSection
+          onToast={onToast}
+          onBeforeSpeak={handleStopPlayback}
+          stopSignal={stopSpeechSignal}
+        />
       )}
 
       {/* Image Lightbox Modal */}
