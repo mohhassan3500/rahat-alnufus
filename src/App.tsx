@@ -26,6 +26,9 @@ import {
   CATEGORY_THEMES,
   CategoryColorKey,
   DEFAULT_CATEGORIES,
+  isHadithsCategory,
+  isTeachingsCategory,
+  isWisdomCategory,
   MediaItem,
 } from './types/media';
 import {
@@ -62,6 +65,8 @@ import { ADHKAR_TOTAL_COUNT, AdhkarView } from './components/AdhkarView';
 import { NAMES_TOTAL_COUNT, NamesView } from './components/NamesView';
 import { HADITHS_TOTAL_COUNT } from './components/HadithsSection';
 import { WISDOM_TOTAL_COUNT } from './components/WisdomSection';
+import { ELEGY_TOTAL_COUNT } from './components/ElegySection';
+import { TEACHINGS_TOTAL_COUNT } from './components/TeachingsSection';
 import { QURAN_DUAS_TOTAL_COUNT, QuranDuasView } from './components/QuranDuasView';
 import { BatchUploadEntry, UploadModal, UploadModalMode } from './components/UploadModal';
 import { getTotalReflectionsCount } from './data/reflections';
@@ -1214,19 +1219,27 @@ export default function App() {
                               ? `${ADHKAR_TOTAL_COUNT} ذكر`
                               : cat.id === 'allah_names'
                                 ? `${NAMES_TOTAL_COUNT} اسم`
-                                : cat.id === 'hadiths'
+                                : isHadithsCategory(cat)
                                   ? count > 0
                                     ? `${HADITHS_TOTAL_COUNT} حديث · ${count} مقطع`
                                     : `${HADITHS_TOTAL_COUNT} حديث`
-                                  : cat.id === 'wisdom'
+                                  : isWisdomCategory(cat)
                                     ? count > 0
                                       ? `${WISDOM_TOTAL_COUNT} حكمة · ${count} مقطع`
                                       : `${WISDOM_TOTAL_COUNT} حكمة`
-                                    : cat.id === 'quran_duas'
-                                      ? `${QURAN_DUAS_TOTAL_COUNT} دعاء`
-                                      : count === 0
-                                        ? 'فارغ'
-                                        : `${count} مقطع`}
+                                    : isTeachingsCategory(cat)
+                                      ? count > 0
+                                        ? `${TEACHINGS_TOTAL_COUNT} بطاقات · ${count} مقطع`
+                                        : `${TEACHINGS_TOTAL_COUNT} بطاقات`
+                                      : cat.id === 'sad_peaceful_audio'
+                                        ? count > 0
+                                          ? `${ELEGY_TOTAL_COUNT} بطاقات · ${count} مقطع`
+                                          : `${ELEGY_TOTAL_COUNT} بطاقات`
+                                        : cat.id === 'quran_duas'
+                                          ? `${QURAN_DUAS_TOTAL_COUNT} دعاء`
+                                          : count === 0
+                                            ? 'فارغ'
+                                            : `${count} مقطع`}
                         </span>
                       </div>
 

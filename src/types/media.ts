@@ -295,3 +295,61 @@ export interface StoredMediaRecord {
   createdAt: number;
   isFavorite?: boolean;
 }
+
+export function normalizeArabicCategoryName(value: string): string {
+  return value
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+const LEGACY_GRIEF_NORMALIZED_NAMES = new Set([
+  'رثاء الرحله',
+  'رثاء الاحبه',
+  'موسيقي حزينه',
+  'رثاء',
+]);
+
+export function isLegacyGriefCategory(cat: { id?: string; name?: string }): boolean {
+  if (!cat || cat.id === 'sad_peaceful_audio') return false;
+  if (cat.id === 'grief_remembrance') return true;
+  if (typeof cat.name === 'string') {
+    const norm = normalizeArabicCategoryName(cat.name);
+    if (LEGACY_GRIEF_NORMALIZED_NAMES.has(norm)) return true;
+  }
+  return false;
+}
+
+export function isHadithsCategory(cat: { id?: string; name?: string }): boolean {
+  if (!cat) return false;
+  if (cat.id === 'hadiths') return true;
+  if (typeof cat.name === 'string') {
+    const norm = normalizeArabicCategoryName(cat.name);
+    return norm === 'احاديث' || norm === 'الاحاديث' || norm === 'احاديث نبويه';
+  }
+  return false;
+}
+
+export function isWisdomCategory(cat: { id?: string; name?: string }): boolean {
+  if (!cat) return false;
+  if (cat.id === 'wisdom') return true;
+  if (typeof cat.name === 'string') {
+    const norm = normalizeArabicCategoryName(cat.name);
+    return norm === 'حكم ومواعظ' || norm === 'الحكم والمواعظ';
+  }
+  return false;
+}
+
+export function isTeachingsCategory(cat: { id?: string; name?: string }): boolean {
+  if (!cat) return false;
+  if (cat.id === 'teachings') return true;
+  if (typeof cat.name === 'string') {
+    const norm = normalizeArabicCategoryName(cat.name);
+    return norm === 'تعاليم' || norm === 'التعاليم';
+  }
+  return false;
+}

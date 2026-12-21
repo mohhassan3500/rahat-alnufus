@@ -2,6 +2,7 @@ import {
   Category,
   CategoryColorKey,
   DEFAULT_CATEGORIES,
+  isLegacyGriefCategory,
   MediaItem,
   MediaType,
   StoredMediaRecord,
@@ -218,7 +219,13 @@ function readMirroredCategories(): Category[] {
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(
       (c): c is Category =>
-        Boolean(c && typeof c.id === 'string' && typeof c.name === 'string' && !DELETED_DEFAULT_CATEGORY_IDS.has(c.id)),
+        Boolean(
+          c &&
+            typeof c.id === 'string' &&
+            typeof c.name === 'string' &&
+            !DELETED_DEFAULT_CATEGORY_IDS.has(c.id) &&
+            !isLegacyGriefCategory(c),
+        ),
     );
   } catch {
     return [];
@@ -491,8 +498,18 @@ function recordToMediaItem(record: StoredMediaRecord): MediaItem {
 }
 
 export async function getAllCategories(): Promise<Category[]> {
+  const defaultIds = new Set(DEFAULT_CATEGORIES.map((c) => c.id));
+  const filterCustom = (list: Category[]) =>
+    list.filter(
+      (c) =>
+        Boolean(c && typeof c.id === 'string') &&
+        !defaultIds.has(c.id) &&
+        !DELETED_DEFAULT_CATEGORY_IDS.has(c.id) &&
+        !isLegacyGriefCategory(c),
+    );
+
   if (useMemoryFallback) {
-    return [...DEFAULT_CATEGORIES, ...memoryCategories];
+    return [...DEFAULT_CATEGORIES, ...filterCustom(memoryCategories)];
   }
 
   try {
@@ -502,17 +519,17 @@ export async function getAllCategories(): Promise<Category[]> {
       const req = tx.objectStore(STORE_CATEGORIES).getAll();
 
       req.onsuccess = () => {
-        const custom = (req.result as Category[]) || [];
+        const custom = filterCustom((req.result as Category[]) || []);
         custom.sort((a, b) => a.createdAt - b.createdAt);
         resolve([...DEFAULT_CATEGORIES, ...custom]);
       };
-      req.onerror = () => resolve([...DEFAULT_CATEGORIES, ...memoryCategories]);
+      req.onerror = () => resolve([...DEFAULT_CATEGORIES, ...filterCustom(memoryCategories)]);
     });
   } catch (err) {
     if (isIndexedDbUnavailableError(err)) {
       useMemoryFallback = true;
     }
-    return [...DEFAULT_CATEGORIES, ...memoryCategories];
+    return [...DEFAULT_CATEGORIES, ...filterCustom(memoryCategories)];
   }
 }
 
@@ -1257,7 +1274,13 @@ export async function recoverAllLocalData(): Promise<LocalRecoveryResult> {
                   ...existingCats.map((c) => c.id),
                 ]);
                 for (const c of otherCats) {
-                  if (c && c.id && !catIds.has(c.id) && !DELETED_DEFAULT_CATEGORY_IDS.has(c.id)) {
+                  if (
+                    c &&
+                    c.id &&
+                    !catIds.has(c.id) &&
+                    !DELETED_DEFAULT_CATEGORY_IDS.has(c.id) &&
+                    !isLegacyGriefCategory(c)
+                  ) {
                     catStore.put(c);
                     catIds.add(c.id);
                     result.recoveredCategories++;
@@ -2594,33 +2617,59 @@ export async function migrateLegacyGriefCategory(): Promise<number> {
   const TARGET_ID = 'sad_peaceful_audio';
   const TARGET_NAME = 'رثاء';
 
+  const legacyIds = new Set<string>([LEGACY_ID]);
+
+  // Read any mirrored categories that match legacy grief/sad names
+  try {
+    const rawMirror = localStorage.getItem(BACKUP_CATEGORIES_KEY);
+    if (rawMirror) {
+      const parsed = JSON.parse(rawMirror);
+      if (Array.isArray(parsed)) {
+        for (const c of parsed) {
+          if (c && typeof c.id === 'string' && isLegacyGriefCategory(c)) {
+            legacyIds.add(c.id);
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore parse errors
+  }
+
   // Migrate in-memory fallback if active
   if (useMemoryFallback) {
+    for (const c of memoryCategories) {
+      if (isLegacyGriefCategory(c)) {
+        legacyIds.add(c.id);
+      }
+    }
     let moved = 0;
-    memoryCategories = memoryCategories.filter((c) => c.id !== LEGACY_ID);
+    memoryCategories = memoryCategories.filter(
+      (c) => !legacyIds.has(c.id) && c.id !== TARGET_ID && !isLegacyGriefCategory(c),
+    );
     memoryMedia = memoryMedia.map((item) => {
-      if (item.categoryId === LEGACY_ID || item.originalCategoryId === LEGACY_ID) {
-        if (item.categoryId === LEGACY_ID) moved += 1;
+      const matchCat = legacyIds.has(item.categoryId);
+      const matchOrig = Boolean(item.originalCategoryId && legacyIds.has(item.originalCategoryId));
+      if (matchCat || matchOrig) {
+        if (matchCat) moved += 1;
         return {
           ...item,
-          categoryId: item.categoryId === LEGACY_ID ? TARGET_ID : item.categoryId,
-          originalCategoryId:
-            item.originalCategoryId === LEGACY_ID ? TARGET_ID : item.originalCategoryId,
-          originalCategoryName:
-            item.originalCategoryId === LEGACY_ID ? TARGET_NAME : item.originalCategoryName,
+          categoryId: matchCat ? TARGET_ID : item.categoryId,
+          originalCategoryId: matchOrig ? TARGET_ID : item.originalCategoryId,
+          originalCategoryName: matchOrig ? TARGET_NAME : item.originalCategoryName,
         };
       }
       return item;
     });
     memoryArchive = memoryArchive.map((item) => {
-      if (item.categoryId === LEGACY_ID || item.originalCategoryId === LEGACY_ID) {
+      const matchCat = legacyIds.has(item.categoryId);
+      const matchOrig = Boolean(item.originalCategoryId && legacyIds.has(item.originalCategoryId));
+      if (matchCat || matchOrig) {
         return {
           ...item,
-          categoryId: item.categoryId === LEGACY_ID ? TARGET_ID : item.categoryId,
-          originalCategoryId:
-            item.originalCategoryId === LEGACY_ID ? TARGET_ID : item.originalCategoryId,
-          originalCategoryName:
-            item.originalCategoryId === LEGACY_ID ? TARGET_NAME : item.originalCategoryName,
+          categoryId: matchCat ? TARGET_ID : item.categoryId,
+          originalCategoryId: matchOrig ? TARGET_ID : item.originalCategoryId,
+          originalCategoryName: matchOrig ? TARGET_NAME : item.originalCategoryName,
         };
       }
       return item;
@@ -2629,20 +2678,44 @@ export async function migrateLegacyGriefCategory(): Promise<number> {
   }
 
   try {
+    const db = await getDb();
+    const hasMeta = db.objectStoreNames.contains(STORE_META);
+    const stores = hasMeta
+      ? [STORE_CATEGORIES, STORE_MEDIA, STORE_ARCHIVE, STORE_META]
+      : [STORE_CATEGORIES, STORE_MEDIA, STORE_ARCHIVE];
+
+    // First discover any legacy/duplicate grief or sad categories persisted in STORE_CATEGORIES
+    const existingCats: Category[] = await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_CATEGORIES, 'readonly');
+        const req = tx.objectStore(STORE_CATEGORIES).getAll();
+        req.onsuccess = () => resolve((req.result as Category[]) || []);
+        req.onerror = () => resolve([]);
+      } catch {
+        resolve([]);
+      }
+    });
+
+    for (const c of existingCats) {
+      if (c && typeof c.id === 'string' && isLegacyGriefCategory(c)) {
+        legacyIds.add(c.id);
+      }
+    }
+
     // Also clean localStorage mirrors
     try {
       const mirroredLinks = readMirroredLinkMedia();
       let mirrorChanged = false;
       const updatedLinks = mirroredLinks.map((rec) => {
-        if (rec.categoryId === LEGACY_ID || rec.originalCategoryId === LEGACY_ID) {
+        const matchCat = legacyIds.has(rec.categoryId);
+        const matchOrig = Boolean(rec.originalCategoryId && legacyIds.has(rec.originalCategoryId));
+        if (matchCat || matchOrig) {
           mirrorChanged = true;
           return {
             ...rec,
-            categoryId: rec.categoryId === LEGACY_ID ? TARGET_ID : rec.categoryId,
-            originalCategoryId:
-              rec.originalCategoryId === LEGACY_ID ? TARGET_ID : rec.originalCategoryId,
-            originalCategoryName:
-              rec.originalCategoryId === LEGACY_ID ? TARGET_NAME : rec.originalCategoryName,
+            categoryId: matchCat ? TARGET_ID : rec.categoryId,
+            originalCategoryId: matchOrig ? TARGET_ID : rec.originalCategoryId,
+            originalCategoryName: matchOrig ? TARGET_NAME : rec.originalCategoryName,
           };
         }
         return rec;
@@ -2650,20 +2723,27 @@ export async function migrateLegacyGriefCategory(): Promise<number> {
       if (mirrorChanged) {
         localStorage.setItem(BACKUP_LINK_MEDIA_KEY, JSON.stringify(updatedLinks));
       }
-      const mirroredCats = readMirroredCategories();
-      const filteredCats = mirroredCats.filter((c) => c.id !== LEGACY_ID);
-      if (filteredCats.length !== mirroredCats.length) {
-        localStorage.setItem(BACKUP_CATEGORIES_KEY, JSON.stringify(filteredCats));
+
+      const rawCats = localStorage.getItem(BACKUP_CATEGORIES_KEY);
+      if (rawCats) {
+        const parsed = JSON.parse(rawCats);
+        if (Array.isArray(parsed)) {
+          const filteredCats = parsed.filter(
+            (c: Category) =>
+              c &&
+              typeof c.id === 'string' &&
+              !legacyIds.has(c.id) &&
+              c.id !== TARGET_ID &&
+              !isLegacyGriefCategory(c),
+          );
+          if (filteredCats.length !== parsed.length) {
+            localStorage.setItem(BACKUP_CATEGORIES_KEY, JSON.stringify(filteredCats));
+          }
+        }
       }
     } catch {
       // Ignore mirror error
     }
-
-    const db = await getDb();
-    const hasMeta = db.objectStoreNames.contains(STORE_META);
-    const stores = hasMeta
-      ? [STORE_CATEGORIES, STORE_MEDIA, STORE_ARCHIVE, STORE_META]
-      : [STORE_CATEGORIES, STORE_MEDIA, STORE_ARCHIVE];
 
     return await new Promise<number>((resolve) => {
       let moved = 0;
@@ -2673,8 +2753,11 @@ export async function migrateLegacyGriefCategory(): Promise<number> {
       const archiveStore = tx.objectStore(STORE_ARCHIVE);
       const metaStore = hasMeta ? tx.objectStore(STORE_META) : null;
 
-      // Remove stale category entry if present
-      catStore.delete(LEGACY_ID);
+      // Remove stale/duplicate grief or sad-music category entries (and any stale override of TARGET_ID)
+      for (const id of legacyIds) {
+        catStore.delete(id);
+      }
+      catStore.delete(TARGET_ID);
 
       const migrateStore = (store: IDBObjectStore, countActive: boolean) => {
         const cursorReq = store.openCursor();
@@ -2682,19 +2765,23 @@ export async function migrateLegacyGriefCategory(): Promise<number> {
           const cursor = (event.target as IDBRequest<IDBCursorWithValue | null>).result;
           if (!cursor) return;
           const rec = cursor.value as StoredMediaRecord;
-          if (rec && (rec.categoryId === LEGACY_ID || rec.originalCategoryId === LEGACY_ID)) {
-            if (countActive && rec.categoryId === LEGACY_ID) {
-              moved += 1;
+          if (rec) {
+            const matchCat = legacyIds.has(rec.categoryId);
+            const matchOrig = Boolean(
+              rec.originalCategoryId && legacyIds.has(rec.originalCategoryId),
+            );
+            if (matchCat || matchOrig) {
+              if (countActive && matchCat) {
+                moved += 1;
+              }
+              const nextRec: StoredMediaRecord = {
+                ...rec,
+                categoryId: matchCat ? TARGET_ID : rec.categoryId,
+                originalCategoryId: matchOrig ? TARGET_ID : rec.originalCategoryId,
+                originalCategoryName: matchOrig ? TARGET_NAME : rec.originalCategoryName,
+              };
+              cursor.update(nextRec);
             }
-            const nextRec: StoredMediaRecord = {
-              ...rec,
-              categoryId: rec.categoryId === LEGACY_ID ? TARGET_ID : rec.categoryId,
-              originalCategoryId:
-                rec.originalCategoryId === LEGACY_ID ? TARGET_ID : rec.originalCategoryId,
-              originalCategoryName:
-                rec.originalCategoryId === LEGACY_ID ? TARGET_NAME : rec.originalCategoryName,
-            };
-            cursor.update(nextRec);
           }
           cursor.continue();
         };

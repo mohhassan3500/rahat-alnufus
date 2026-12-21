@@ -22,7 +22,15 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { Category, CATEGORY_THEMES, MediaItem, MediaType } from '../types/media';
+import {
+  Category,
+  CATEGORY_THEMES,
+  isHadithsCategory,
+  isTeachingsCategory,
+  isWisdomCategory,
+  MediaItem,
+  MediaType,
+} from '../types/media';
 import {
   formatDuration,
   recoverAllLocalData,
@@ -38,6 +46,8 @@ import { SleepCountdownBanner, SleepTimerModal } from './SleepTimer';
 import { UploadModalMode } from './UploadModal';
 import { HADITHS_TOTAL_COUNT, HadithsSection } from './HadithsSection';
 import { WISDOM_TOTAL_COUNT, WisdomSection } from './WisdomSection';
+import { ELEGY_TOTAL_COUNT, ElegySection } from './ElegySection';
+import { TEACHINGS_TOTAL_COUNT, TeachingsSection } from './TeachingsSection';
 
 function getEffectiveExternalUrl(item: MediaItem): string | undefined {
   if (item.externalUrl && item.externalUrl.trim()) return item.externalUrl.trim();
@@ -103,8 +113,10 @@ export function CategoryView({
   const [restoringAll, setRestoringAll] = useState(false);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const isArchiveView = category.id === 'archive';
-  const isHadithsView = category.id === 'hadiths';
-  const isWisdomView = category.id === 'wisdom';
+  const isHadithsView = isHadithsCategory(category);
+  const isWisdomView = isWisdomCategory(category);
+  const isElegyView = category.id === 'sad_peaceful_audio';
+  const isTeachingsView = isTeachingsCategory(category);
   const [stopSpeechSignal, setStopSpeechSignal] = useState(0);
 
   // Sequential Auto-play state
@@ -638,6 +650,18 @@ export function CategoryView({
                   <span aria-hidden="true">·</span>
                   <span>{items.length} ملف محفوظ</span>
                 </>
+              ) : isElegyView ? (
+                <>
+                  <span>{ELEGY_TOTAL_COUNT} بطاقات</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{items.length} ملف محفوظ</span>
+                </>
+              ) : isTeachingsView ? (
+                <>
+                  <span>{TEACHINGS_TOTAL_COUNT} بطاقات تعليمية</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{items.length} ملف محفوظ</span>
+                </>
               ) : (
                 <>
                   <span>{items.length} ملف محفوظ</span>
@@ -720,7 +744,7 @@ export function CategoryView({
 
 
       {/* Filter Tabs & Sequential Auto-play Toggle */}
-      {((!isHadithsView && !isWisdomView) || items.length > 0) && (
+      {((!isHadithsView && !isWisdomView && !isElegyView && !isTeachingsView) || items.length > 0) && (
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div
           className="inline-flex items-center gap-1 p-1 bg-stone-200/70 dark:bg-stone-800/80 rounded-xl"
@@ -838,7 +862,7 @@ export function CategoryView({
           جارٍ تحميل المقاطع المحفوظة...
         </div>
       ) : filteredItems.length === 0 ? (
-        (isHadithsView || isWisdomView) && items.length === 0 ? null : (
+        (isHadithsView || isWisdomView || isElegyView || isTeachingsView) && items.length === 0 ? null : (
         <div className="bg-white dark:bg-[#171F1B] rounded-3xl border border-stone-200/80 dark:border-stone-800 p-8 sm:p-12 text-center space-y-4">
           <div className="w-14 h-14 rounded-2xl bg-[#F2F9F4] dark:bg-[#132219] text-[#156C36] dark:text-[#6EE79D] flex items-center justify-center mx-auto">
             <FileAudio className="w-6 h-6" />
@@ -1283,6 +1307,24 @@ export function CategoryView({
       {/* Wisdom & Sermons Cards inside «حكم ومواعظ» */}
       {isWisdomView && (
         <WisdomSection
+          onToast={onToast}
+          onBeforeSpeak={handleStopPlayback}
+          stopSignal={stopSpeechSignal}
+        />
+      )}
+
+      {/* Elegy & Remembrance of the Hereafter Cards inside «رثاء» */}
+      {isElegyView && (
+        <ElegySection
+          onToast={onToast}
+          onBeforeSpeak={handleStopPlayback}
+          stopSignal={stopSpeechSignal}
+        />
+      )}
+
+      {/* Practical Teaching Cards inside «تعاليم» */}
+      {isTeachingsView && (
+        <TeachingsSection
           onToast={onToast}
           onBeforeSpeak={handleStopPlayback}
           stopSignal={stopSpeechSignal}
