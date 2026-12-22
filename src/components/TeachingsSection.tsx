@@ -115,7 +115,7 @@ export function TeachingsSection({
                 </div>
               </div>
 
-              {/* Footer: Source & Local MP3 Audio Reader (no EveryAyah button) */}
+              {/* Footer: Source & /api/tts Edge Neural Audio Reader (no EveryAyah button) */}
               <div className="pt-3 border-t border-[#E3E7F5] dark:border-[#252C47] flex items-center justify-between gap-3 flex-wrap">
                 <p className="text-xs text-stone-500 dark:text-stone-400">
                   <span className="font-semibold text-stone-600 dark:text-stone-300">
@@ -128,6 +128,8 @@ export function TeachingsSection({
                   isActive={isActive}
                   isLoading={reader.isLoading}
                   isPlaying={reader.isPlaying}
+                  chunkIndex={reader.chunkIndex}
+                  chunkTotal={reader.chunkTotal}
                   accent="indigo"
                   onPlay={() =>
                     reader.togglePlay(

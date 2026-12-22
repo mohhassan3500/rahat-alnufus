@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   getActiveTtsOwnerKey,
-  playCardAudio,
+  playCardTts,
   stopGlobalTts,
   subscribeTts,
   TtsState,
@@ -30,6 +30,8 @@ export function useNeuralReader({
     ownerKey: getActiveTtsOwnerKey(),
     isLoading: false,
     isPlaying: false,
+    chunkIndex: 0,
+    chunkTotal: 0,
   }));
 
   useEffect(() => {
@@ -55,7 +57,7 @@ export function useNeuralReader({
   }, []);
 
   const togglePlay = useCallback(
-    (cardId: number, rawText?: string) => {
+    (cardId: number, rawText: string) => {
       const ownerKey = `${OWNER_PREFIX}${cardId}`;
       if (state.ownerKey === ownerKey && (state.isLoading || state.isPlaying)) {
         stopGlobalTts();
@@ -64,7 +66,7 @@ export function useNeuralReader({
 
       onBeforePlay?.();
       // Synchronous audio.play() inside click handler for iOS Safari
-      playCardAudio(ownerKey, cardId, rawText, onToast);
+      playCardTts(ownerKey, rawText, onToast);
     },
     [onBeforePlay, onToast, state.isLoading, state.isPlaying, state.ownerKey],
   );
@@ -73,6 +75,8 @@ export function useNeuralReader({
     activeId: parseCardId(state.ownerKey),
     isLoading: state.isLoading,
     isPlaying: state.isPlaying,
+    chunkIndex: state.chunkIndex,
+    chunkTotal: state.chunkTotal,
     togglePlay,
     stop,
   };

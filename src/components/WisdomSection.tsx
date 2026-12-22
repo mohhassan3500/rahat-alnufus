@@ -221,6 +221,8 @@ export function WisdomSection({
                     isActive={isActive}
                     isLoading={reader.isLoading}
                     isPlaying={reader.isPlaying}
+                    chunkIndex={reader.chunkIndex}
+                    chunkTotal={reader.chunkTotal}
                     accent="purple"
                     onPlay={() =>
                       reader.togglePlay(

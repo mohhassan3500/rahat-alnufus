@@ -108,7 +108,7 @@ export function HadithsSection({
                 </div>
               </div>
 
-              {/* Footer: Source & Local MP3 Audio Reader (NO EveryAyah button) */}
+              {/* Footer: Source & /api/tts Edge Neural Audio Reader (NO EveryAyah button) */}
               <div className="pt-3 border-t border-[#F0E5D3] dark:border-[#3A2B1B] flex items-center justify-between gap-3 flex-wrap">
                 <p className="text-xs text-stone-500 dark:text-stone-400">
                   <span className="font-semibold text-stone-600 dark:text-stone-300">
@@ -121,6 +121,8 @@ export function HadithsSection({
                   isActive={isActive}
                   isLoading={reader.isLoading}
                   isPlaying={reader.isPlaying}
+                  chunkIndex={reader.chunkIndex}
+                  chunkTotal={reader.chunkTotal}
                   accent="orange"
                   onPlay={() =>
                     reader.togglePlay(

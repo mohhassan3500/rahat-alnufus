@@ -4,6 +4,8 @@ interface NeuralReadButtonsProps {
   isActive: boolean;
   isLoading: boolean;
   isPlaying: boolean;
+  chunkIndex: number;
+  chunkTotal: number;
   onPlay: () => void;
   onStop: () => void;
   accent?: 'orange' | 'purple' | 'indigo';
@@ -43,13 +45,17 @@ export function NeuralReadButtons({
   isActive,
   isLoading,
   isPlaying,
+  chunkIndex,
+  chunkTotal,
   onPlay,
   onStop,
   accent = 'purple',
 }: NeuralReadButtonsProps) {
   const styles = ACCENT_MAP[accent];
   const loadingThis = isActive && isLoading;
+  const loadingFirstChunk = loadingThis && chunkIndex <= 1;
   const playingThis = isActive && isPlaying;
+  const showChunkProgress = isActive && chunkTotal > 1;
 
   return (
     <div className="inline-flex items-center gap-2 shrink-0 flex-wrap">
@@ -65,12 +71,18 @@ export function NeuralReadButtons({
         {loadingThis ? (
           <>
             <Loader2 className="w-4 h-4 animate-spin" />
-            <span>جارٍ التحميل...</span>
+            <span>
+              {loadingFirstChunk
+                ? 'جاري تجهيز الصوت'
+                : `جارٍ التشغيل${showChunkProgress ? ` (${chunkIndex}/${chunkTotal})` : ''}`}
+            </span>
           </>
         ) : playingThis ? (
           <>
             <Volume2 className="w-4 h-4" />
-            <span>جارٍ التشغيل</span>
+            <span className="tabular-nums">
+              جارٍ التشغيل{showChunkProgress ? ` (${chunkIndex}/${chunkTotal})` : ''}
+            </span>
           </>
         ) : (
           <>

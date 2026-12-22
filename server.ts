@@ -2,6 +2,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import ttsHandler from './api/tts.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,21 +13,9 @@ const isProd = process.env.NODE_ENV === 'production';
 async function startServer() {
   const app = express();
 
-  const publicAudioDir = path.resolve(__dirname, isProd ? 'dist/audio' : 'public/audio');
-
-  // Return 404 (not SPA index.html) when a local /audio/*.mp3 file has not been generated yet
-  app.get(/^\/audio\/([^/]+\.mp3)$/, (req, res, next) => {
-    const fileName = req.params[0];
-    const targetPath = path.join(publicAudioDir, path.basename(fileName));
-    if (fs.existsSync(targetPath)) {
-      if (!isProd) {
-        res.sendFile(targetPath);
-        return;
-      }
-      next();
-      return;
-    }
-    res.status(404).json({ error: 'Audio file not generated yet' });
+  // Mount the exact same serverless handler used by Vercel at /api/tts
+  app.get('/api/tts', (req, res) => {
+    void ttsHandler(req, res);
   });
 
   if (!isProd) {
@@ -66,7 +55,7 @@ async function startServer() {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
     app.use((req, res, next) => {
-      if (req.method !== 'GET' || req.path.startsWith('/audio/')) {
+      if (req.method !== 'GET' || req.path.startsWith('/api/')) {
         next();
         return;
       }
