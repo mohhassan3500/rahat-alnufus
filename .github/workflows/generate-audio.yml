@@ -43,22 +43,34 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install edge-tts
-        run: pip install --upgrade edge-tts
+      - name: Install edge-tts and gTTS fallback
+        run: python -m pip install -U edge-tts gTTS
 
       - name: Generate MP3 files for all cards
         env:
-          VOICE: ${{ inputs.voice || 'ar-EG-ShakirNeural' }}
-          FORCE_REGENERATE: ${{ inputs.force && '1' || (inputs.voice && inputs.voice != 'ar-EG-ShakirNeural' && '1') || '0' }}
-        run: python3 scripts/generate_audio.py
+          PYTHONUNBUFFERED: '1'
+          INPUT_VOICE: ${{ inputs.voice }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          VOICE="${INPUT_VOICE:-ar-EG-ShakirNeural}"
+          FORCE_REGENERATE="0"
+          if [ "${INPUT_FORCE}" = "true" ]; then
+            FORCE_REGENERATE="1"
+          elif [ -n "${INPUT_VOICE}" ] && [ "${INPUT_VOICE}" != "ar-EG-ShakirNeural" ]; then
+            FORCE_REGENERATE="1"
+          fi
+          export VOICE FORCE_REGENERATE
+          python3 scripts/generate_audio.py
 
       - name: Commit and push generated MP3 files
         env:
-          VOICE: ${{ inputs.voice || 'ar-EG-ShakirNeural' }}
+          INPUT_VOICE: ${{ inputs.voice }}
         run: |
+          VOICE="${INPUT_VOICE:-ar-EG-ShakirNeural}"
+          mkdir -p public/audio
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/audio/card-*.mp3
+          git add -A public/audio
           if git diff --cached --quiet; then
             echo "No audio changes to commit."
           else
