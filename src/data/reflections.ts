@@ -1094,3 +1094,5 @@ export function saveCustomReflections(items: ReflectionItem[]): void {
 export function getTotalReflectionsCount(): number {
   return CURATED_REFLECTIONS.length + loadCustomReflections().length;
 }
+
+export default CURATED_REFLECTIONS;

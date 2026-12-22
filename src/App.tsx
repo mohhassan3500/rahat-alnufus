@@ -27,6 +27,8 @@ import {
   CategoryColorKey,
   DEFAULT_CATEGORIES,
   isHadithsCategory,
+  isQuranDuasCategory,
+  isRemovedCategory,
   isTeachingsCategory,
   isWisdomCategory,
   MediaItem,
@@ -55,9 +57,11 @@ import {
   syncMediaToArchive,
 } from './lib/storage';
 import { BackupRestoreModal } from './components/BackupRestore';
+import { CardOfTheDay } from './components/CardOfTheDay';
 import { CategoryIcon } from './components/CategoryIcon';
 import { CategoryView } from './components/CategoryView';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { GlobalSearchResults } from './components/GlobalSearchResults';
 import { MoveCategoryModal } from './components/MoveCategoryModal';
 import { NewCategoryModal } from './components/NewCategoryModal';
 import { ReflectionsView } from './components/ReflectionsView';
@@ -470,6 +474,14 @@ export default function App() {
     return map;
   }, [categories]);
 
+  const displayedCategories = useMemo(() => {
+    return categories.filter((cat) => {
+      // Exclude archive and empty/removed legacy categories completely
+      if (isRemovedCategory(cat)) return false;
+      return true;
+    });
+  }, [categories]);
+
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
   const searchResults = useMemo(() => {
@@ -511,8 +523,8 @@ export default function App() {
     }
     showToast(
       entries.length === 1
-        ? 'تم حفظ المقطع وتأكيد تخزينه بأمان في القسم والأرشيف'
-        : `تم حفظ ${entries.length} مقاطع وتأكيد تخزينها بأمان في أقسامها والأرشيف`,
+        ? 'تم حفظ المقطع بنجاح'
+        : `تم حفظ ${entries.length} مقاطع بنجاح`,
     );
   };
 
@@ -745,7 +757,7 @@ export default function App() {
       }
       await handleDeleteMedia(searchPendingDelete.id);
       setSearchPendingDelete(null);
-      showToast('تم حذف المقطع من القسم وبقيت نسخة منه في الأرشيف للاسترجاع');
+      showToast('تم حذف المقطع من القسم بنجاح');
     } catch {
       showToast('تعذر حذف المقطع');
     } finally {
@@ -817,13 +829,13 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setSelectedCategoryId('archive')}
-              aria-label="الأرشيف"
-              title="الأرشيف"
-              className="min-h-[40px] px-2.5 rounded-xl text-[#156C36] dark:text-[#6EE79D] bg-[#F2F9F4] dark:bg-[#132219] hover:opacity-90 transition-colors flex items-center gap-1.5 text-xs font-medium shrink-0"
+              onClick={() => setBackupModalOpen(true)}
+              aria-label="نسخ احتياطي واسترجاع"
+              title="نسخ احتياطي للبيانات واسترجاعها (JSON)"
+              className="min-h-[40px] px-2.5 rounded-xl text-stone-600 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-stone-800 transition-colors flex items-center gap-1.5 text-xs font-medium shrink-0"
             >
-              <Database className="w-4 h-4" />
-              <span className="hidden md:inline">الأرشيف</span>
+              <Database className="w-4 h-4 text-[#156C36] dark:text-[#6EE79D]" />
+              <span className="hidden md:inline">نسخ احتياطي</span>
             </button>
 
             <button
@@ -896,7 +908,7 @@ export default function App() {
               onBackHome={() => setSelectedCategoryId(null)}
               onToast={showToast}
             />
-          ) : activeCategory.id === 'quran_duas' ? (
+          ) : isQuranDuasCategory(activeCategory) ? (
             <QuranDuasView
               onBackHome={() => setSelectedCategoryId(null)}
               onToast={showToast}
@@ -964,156 +976,38 @@ export default function App() {
                 )}
               </div>
 
-              {/* Search Results */}
-              {trimmedQuery && (
-                <div className="mt-3 rounded-3xl border border-stone-200/90 dark:border-stone-800 bg-white dark:bg-[#171F1B] overflow-hidden shadow-sm">
-                  <div className="px-4 py-3 border-b border-stone-100 dark:border-stone-800 flex items-center justify-between text-xs text-stone-500 dark:text-stone-400 tabular-nums">
-                    <span>نتائج البحث ({searchResults.length})</span>
-                    {searchActiveId && searchPlaying && (
-                      <button
-                        type="button"
-                        onClick={handleSearchStop}
-                        className="text-[#156C36] dark:text-[#6EE79D] font-medium flex items-center gap-1"
-                      >
-                        <Square className="w-3 h-3" />
-                        <span>إيقاف التشغيل</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {searchResults.length === 0 ? (
-                    <div className="p-8 text-center text-sm text-stone-500 dark:text-stone-400">
-                      لم يتم العثور على مقاطع أو أذكار أو أدعية مطابقة لعبارة «{searchQuery}».
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-stone-100 dark:divide-stone-800">
-                      {searchResults.map((item) => {
-                        const cat = categoryMap[item.categoryId];
-                        const theme = CATEGORY_THEMES[cat?.color ?? 'green'];
-                        const isPlayingThis = searchActiveId === item.id && searchPlaying;
-
-                        return (
-                          <div
-                            key={item.id}
-                            className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <button
-                                type="button"
-                                onClick={() => handleSearchPlayToggle(item)}
-                                className={`w-14 h-14 rounded-2xl overflow-hidden shrink-0 ${theme.iconBg} flex items-center justify-center border ${theme.cardBorder}`}
-                                aria-label={isPlayingThis ? 'إيقاف مؤقت' : 'تشغيل'}
-                              >
-                                {item.thumbnailDataUrl ? (
-                                  <img
-                                    src={item.thumbnailDataUrl}
-                                    alt=""
-                                    referrerPolicy="no-referrer"
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : item.mediaType === 'video' ? (
-                                  <FileVideo className={`w-6 h-6 ${theme.accentText}`} />
-                                ) : item.mediaType === 'image' ? (
-                                  <ImageIcon className={`w-6 h-6 ${theme.accentText}`} />
-                                ) : (
-                                  <FileAudio className={`w-6 h-6 ${theme.accentText}`} />
-                                )}
-                              </button>
-
-                              <div className="min-w-0 flex-1">
-                                <div className="text-sm font-semibold text-[#1C2420] dark:text-[#EDF2EE] truncate">
-                                  {item.title}
-                                </div>
-                                <div className="mt-0.5 text-xs text-stone-500 dark:text-stone-400 flex items-center gap-2 tabular-nums">
-                                  <button
-                                    type="button"
-                                    onClick={() => setSelectedCategoryId(item.categoryId)}
-                                    className={`font-medium hover:underline ${theme.accentText}`}
-                                  >
-                                    {cat?.name ?? 'تصنيف'}
-                                  </button>
-                                  {item.duration ? (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span>{formatDuration(item.duration)}</span>
-                                    </>
-                                  ) : null}
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Action Buttons: Play/Stop, Save, Move, Share, Delete */}
-                            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  isPlayingThis
-                                    ? handleSearchStop()
-                                    : handleSearchPlayToggle(item)
-                                }
-                                className={`min-h-[40px] px-3 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                                  isPlayingThis
-                                    ? 'bg-[#156C36] text-white'
-                                    : 'bg-stone-100 dark:bg-stone-800 text-[#1C2420] dark:text-[#EDF2EE] hover:bg-stone-200 dark:hover:bg-stone-700'
-                                }`}
-                              >
-                                {isPlayingThis ? (
-                                  <>
-                                    <Pause className="w-3.5 h-3.5" />
-                                    <span>إيقاف</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Play className="w-3.5 h-3.5" />
-                                    <span>تشغيل</span>
-                                  </>
-                                )}
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleSearchSave(item)}
-                                className="min-h-[40px] px-3 rounded-xl bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-medium flex items-center gap-1.5"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                                <span>حفظ</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => setSearchMovingItem(item)}
-                                className="min-h-[40px] px-3 rounded-xl bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-medium flex items-center gap-1.5"
-                              >
-                                <ArrowLeftRight className="w-3.5 h-3.5" />
-                                <span>تحويل</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleSearchShare(item)}
-                                className="min-h-[40px] px-3 rounded-xl bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-medium flex items-center gap-1.5"
-                              >
-                                <Share2 className="w-3.5 h-3.5" />
-                                <span>مشاركة</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => setSearchPendingDelete(item)}
-                                className="min-h-[40px] px-3 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/60 text-xs font-medium flex items-center gap-1.5"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>حذف</span>
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
+              {/* Global Search Results across all sections and media */}
+              <GlobalSearchResults
+                query={searchQuery}
+                allMedia={allMedia}
+                categoryMap={categoryMap}
+                searchActiveId={searchActiveId}
+                searchPlaying={searchPlaying}
+                onSearchPlayToggle={handleSearchPlayToggle}
+                onSearchStop={handleSearchStop}
+                onSearchSave={handleSearchSave}
+                onSearchMove={(item) => setSearchMovingItem(item)}
+                onSearchShare={handleSearchShare}
+                onSearchDelete={(item) => setSearchPendingDelete(item)}
+                onSelectCategory={(catId) => setSelectedCategoryId(catId)}
+                onToast={showToast}
+                onBeforePlayAudio={() => {
+                  stopOpeningAyah();
+                  setStopReflectionAudioSignal((n) => n + 1);
+                }}
+              />
             </section>
+
+            {/* Card of the Day (بطاقة اليوم المختارة تلقائياً) */}
+            <CardOfTheDay
+              onSelectCategory={(catId) => setSelectedCategoryId(catId)}
+              onToast={showToast}
+              onBeforePlayAudio={() => {
+                stopOpeningAyah();
+                handleSearchStop();
+                setStopReflectionAudioSignal((n) => n + 1);
+              }}
+            />
 
             {/* Attached Serene Calligraphy Welcome Card at Beginning of App */}
             <section className="rounded-3xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#171F1B] overflow-hidden shadow-xs">
@@ -1148,7 +1042,7 @@ export default function App() {
 
                   <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
                     <div className="flex items-center gap-3 text-xs sm:text-sm text-stone-500 dark:text-stone-400 tabular-nums">
-                      <span>{categories.length} أقسام</span>
+                      <span>{displayedCategories.length} أقسام</span>
                       <span aria-hidden="true">·</span>
                       <span>{totalFilesCount} مقطع محفوظ</span>
                     </div>
@@ -1182,15 +1076,6 @@ export default function App() {
 
                       <button
                         type="button"
-                        onClick={() => setSelectedCategoryId('archive')}
-                        className="min-h-[42px] px-3.5 rounded-xl border border-[#156C36]/30 dark:border-[#6EE79D]/30 bg-[#F2F9F4] dark:bg-[#132219] text-xs sm:text-sm font-medium text-[#156C36] dark:text-[#6EE79D] hover:opacity-90 transition-colors flex items-center gap-1.5 whitespace-nowrap"
-                      >
-                        <Database className="w-4 h-4" />
-                        <span>عرض الأرشيف</span>
-                      </button>
-
-                      <button
-                        type="button"
                         onClick={() => setNewCategoryOpen(true)}
                         className="min-h-[42px] px-3.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1E2823] text-xs sm:text-sm font-medium text-[#1C2420] dark:text-[#EDF2EE] hover:bg-stone-50 dark:hover:bg-stone-800 transition-colors flex items-center gap-1.5 whitespace-nowrap"
                       >
@@ -1206,7 +1091,7 @@ export default function App() {
             {/* Colorful Category Cards Grid */}
             <section aria-label="التصنيفات الروحانية">
               <div className="grid grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5">
-                {categories.map((cat) => {
+                {displayedCategories.map((cat) => {
                   const theme = CATEGORY_THEMES[cat.color];
                   const count = counts[cat.id] || 0;
 
@@ -1223,30 +1108,22 @@ export default function App() {
                           {cat.id === 'reflections'
                             ? `${reflectionsCount} خاطرة`
                             : cat.id === 'adhkar_prayers'
-                              ? `${ADHKAR_TOTAL_COUNT} ذكر`
+                              ? `${ADHKAR_TOTAL_COUNT} ذكر ودعاء`
                               : cat.id === 'allah_names'
                                 ? `${NAMES_TOTAL_COUNT} اسم`
                                 : isHadithsCategory(cat)
-                                  ? count > 0
-                                    ? `${HADITHS_TOTAL_COUNT} حديث · ${count} مقطع`
-                                    : `${HADITHS_TOTAL_COUNT} حديث`
+                                  ? `${HADITHS_TOTAL_COUNT} حديث`
                                   : isWisdomCategory(cat)
-                                    ? count > 0
-                                      ? `${WISDOM_TOTAL_COUNT} حكمة · ${count} مقطع`
-                                      : `${WISDOM_TOTAL_COUNT} حكمة`
+                                    ? `${WISDOM_TOTAL_COUNT} حكمة`
                                     : isTeachingsCategory(cat)
-                                      ? count > 0
-                                        ? `${TEACHINGS_TOTAL_COUNT} بطاقات · ${count} مقطع`
-                                        : `${TEACHINGS_TOTAL_COUNT} بطاقات`
+                                      ? `${TEACHINGS_TOTAL_COUNT} بطاقة`
                                       : cat.id === 'sad_peaceful_audio'
-                                        ? count > 0
-                                          ? `${ELEGY_TOTAL_COUNT} بطاقات · ${count} مقطع`
-                                          : `${ELEGY_TOTAL_COUNT} بطاقات`
-                                        : cat.id === 'quran_duas'
+                                        ? `${ELEGY_TOTAL_COUNT} بطاقات`
+                                        : isQuranDuasCategory(cat)
                                           ? `${QURAN_DUAS_TOTAL_COUNT} دعاء`
-                                          : count === 0
-                                            ? 'فارغ'
-                                            : `${count} مقطع`}
+                                          : count > 0
+                                            ? `${count} مقطع`
+                                            : 'قسم مخصص'}
                         </span>
                       </div>
 

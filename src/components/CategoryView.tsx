@@ -26,6 +26,7 @@ import {
   Category,
   CATEGORY_THEMES,
   isHadithsCategory,
+  isQuranDuasCategory,
   isTeachingsCategory,
   isWisdomCategory,
   MediaItem,
@@ -48,6 +49,7 @@ import { HADITHS_TOTAL_COUNT, HadithsSection } from './HadithsSection';
 import { WISDOM_TOTAL_COUNT, WisdomSection } from './WisdomSection';
 import { ELEGY_TOTAL_COUNT, ElegySection } from './ElegySection';
 import { TEACHINGS_TOTAL_COUNT, TeachingsSection } from './TeachingsSection';
+import { QuranDuasView } from './QuranDuasView';
 
 function getEffectiveExternalUrl(item: MediaItem): string | undefined {
   if (item.externalUrl && item.externalUrl.trim()) return item.externalUrl.trim();
@@ -98,6 +100,15 @@ export function CategoryView({
   onToast,
   onRefresh,
 }: CategoryViewProps) {
+  if (isQuranDuasCategory(category)) {
+    return (
+      <QuranDuasView
+        onBackHome={onBackHome}
+        onToast={onToast}
+      />
+    );
+  }
+
   const theme = CATEGORY_THEMES[category.color];
   const [filter, setFilter] = useState<FilterOption>('all');
   const [activeId, setActiveId] = useState<string | null>(null);

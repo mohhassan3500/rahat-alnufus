@@ -146,103 +146,13 @@ export interface Category {
 
 export const DEFAULT_CATEGORIES: Category[] = [
   {
-    id: 'archive',
-    name: 'الأرشيف',
-    subtitle: 'أرشيف دائم يضم جميع الملفات والمقاطع المحملة',
-    color: 'indigo',
-    iconKey: 'custom',
-    isDefault: true,
-    createdAt: 0,
-  },
-  {
-    id: 'remembrances',
-    name: 'تلاوات خاشعة',
-    subtitle: 'آيات وأذكار من القرآن الكريم بصوت الشيخ ماهر المعيقلي',
-    color: 'teal',
-    iconKey: 'custom',
-    isDefault: true,
-    createdAt: 1,
-  },
-  {
-    id: 'supplications',
-    name: 'أدعية',
-    subtitle: 'أدعية مأثورة ومناجاة هادئة',
-    color: 'blue',
-    iconKey: 'supplications',
-    isDefault: true,
-    createdAt: 2,
-  },
-  {
-    id: 'quran_verses',
-    name: 'آيات قرانية',
-    subtitle: 'تلاوات خاشعة من الذكر الحكيم',
-    color: 'teal',
-    iconKey: 'custom',
-    isDefault: true,
-    createdAt: 3,
-  },
-  {
-    id: 'teachings',
-    name: 'تعاليم',
-    subtitle: 'تعاليم إسلامية وأخلاق نبوية',
-    color: 'indigo',
-    iconKey: 'custom',
-    isDefault: true,
-    createdAt: 5,
-  },
-  {
-    id: 'sad_peaceful_audio',
-    name: 'رثاء',
-    subtitle: 'ألحان وناي هادئ ومؤثر للاسترخاء',
-    color: 'purple',
-    iconKey: 'custom',
-    isDefault: true,
-    createdAt: 6,
-  },
-  {
-    id: 'wisdom',
-    name: 'حكم ومواعظ',
-    subtitle: 'دروس ومواعظ تزكي النفس',
-    color: 'purple',
-    iconKey: 'wisdom',
-    isDefault: true,
-    createdAt: 7,
-  },
-  {
-    id: 'hadiths',
-    name: 'أحاديث',
-    subtitle: 'من نور السنة النبوية الشريفة',
-    color: 'orange',
-    iconKey: 'hadiths',
-    isDefault: true,
-    createdAt: 8,
-  },
-  {
     id: 'reflections',
     name: 'خواطر وتدبر',
     subtitle: 'تأملات قرآنية ونبوية مع خطوات عملية وأقوال العلماء',
     color: 'gold',
     iconKey: 'reflections',
     isDefault: true,
-    createdAt: 9,
-  },
-  {
-    id: 'adhkar_prayers',
-    name: 'الأذكار والأدعية',
-    subtitle: 'أذكار الصباح والمساء وبعد الصلوات وأوقات وأدعية مستجابة مع عدّاد تسبيح',
-    color: 'green',
-    iconKey: 'adhkar',
-    isDefault: true,
-    createdAt: 10,
-  },
-  {
-    id: 'allah_names',
-    name: 'أسماء الله الحسنى',
-    subtitle: 'تأمل معاني أسماء الله الحسنى بخط ذهبي مع التبسيط والخطوات العملية',
-    color: 'gold',
-    iconKey: 'names',
-    isDefault: true,
-    createdAt: 11,
+    createdAt: 1,
   },
   {
     id: 'quran_duas',
@@ -251,9 +161,88 @@ export const DEFAULT_CATEGORIES: Category[] = [
     color: 'teal',
     iconKey: 'quran_duas',
     isDefault: true,
-    createdAt: 12,
+    createdAt: 2,
+  },
+  {
+    id: 'allah_names',
+    name: 'أسماء الله الحسنى',
+    subtitle: 'تأمل معاني أسماء الله الحسنى بخط ذهبي مع التبسيط والخطوات العملية',
+    color: 'gold',
+    iconKey: 'names',
+    isDefault: true,
+    createdAt: 3,
+  },
+  {
+    id: 'hadiths',
+    name: 'أحاديث',
+    subtitle: 'من نور السنة النبوية الشريفة',
+    color: 'orange',
+    iconKey: 'hadiths',
+    isDefault: true,
+    createdAt: 4,
+  },
+  {
+    id: 'wisdom',
+    name: 'حكم ومواعظ',
+    subtitle: 'دروس ومواعظ تزكي النفس',
+    color: 'purple',
+    iconKey: 'wisdom',
+    isDefault: true,
+    createdAt: 5,
+  },
+  {
+    id: 'teachings',
+    name: 'تعاليم',
+    subtitle: 'تعاليم إسلامية وأخلاق نبوية',
+    color: 'indigo',
+    iconKey: 'custom',
+    isDefault: true,
+    createdAt: 6,
+  },
+  {
+    id: 'sad_peaceful_audio',
+    name: 'رثاء',
+    subtitle: 'ألحان وناي هادئ ومؤثر للاسترخاء',
+    color: 'purple',
+    iconKey: 'custom',
+    isDefault: true,
+    createdAt: 7,
+  },
+  {
+    id: 'adhkar_prayers',
+    name: 'الأذكار والأدعية',
+    subtitle: 'أذكار الصباح والمساء وبعد الصلوات وأوقات وأدعية مستجابة مع عدّاد تسبيح',
+    color: 'green',
+    iconKey: 'adhkar',
+    isDefault: true,
+    createdAt: 8,
   },
 ];
+
+export const REMOVED_CATEGORY_IDS = new Set([
+  'archive',
+  'supplications',
+  'quran_verses',
+  'remembrances',
+]);
+
+export function isRemovedCategory(cat: { id?: string; name?: string }): boolean {
+  if (!cat) return false;
+  if (cat.id && REMOVED_CATEGORY_IDS.has(cat.id)) return true;
+  if (typeof cat.name === 'string') {
+    const norm = normalizeArabicCategoryName(cat.name);
+    return (
+      norm === 'الارشيف' ||
+      norm === 'ارشيف' ||
+      norm === 'ايات قرانيه' ||
+      norm === 'الايات القرانيه' ||
+      norm === 'ادعيه' ||
+      norm === 'الادعيه' ||
+      norm === 'تلاوات خاشعه'
+    );
+  }
+  return false;
+}
 
 export interface MediaItem {
   id: string;
@@ -350,6 +339,46 @@ export function isTeachingsCategory(cat: { id?: string; name?: string }): boolea
   if (typeof cat.name === 'string') {
     const norm = normalizeArabicCategoryName(cat.name);
     return norm === 'تعاليم' || norm === 'التعاليم';
+  }
+  return false;
+}
+
+export function isQuranDuasCategory(cat: { id?: string; name?: string }): boolean {
+  if (!cat) return false;
+  if (cat.id === 'quran_duas') return true;
+  if (typeof cat.name === 'string') {
+    const norm = normalizeArabicCategoryName(cat.name);
+    return (
+      norm === 'ادعيه قرانيه' ||
+      norm === 'الادعيه القرانيه' ||
+      norm === 'ادعيه القران' ||
+      norm === 'ادعيه قران كريم'
+    );
+  }
+  return false;
+}
+
+export function isSupplicationsCategory(cat: { id?: string; name?: string }): boolean {
+  if (!cat) return false;
+  if (cat.id === 'supplications') return true;
+  if (typeof cat.name === 'string') {
+    const norm = normalizeArabicCategoryName(cat.name);
+    return norm === 'ادعيه' || norm === 'الادعيه' || norm === 'دعاء';
+  }
+  return false;
+}
+
+export function isQuranVersesCategory(cat: { id?: string; name?: string }): boolean {
+  if (!cat) return false;
+  if (cat.id === 'quran_verses') return true;
+  if (typeof cat.name === 'string') {
+    const norm = normalizeArabicCategoryName(cat.name);
+    return (
+      norm === 'ايات قرانيه' ||
+      norm === 'الايات القرانيه' ||
+      norm === 'ايات القران' ||
+      norm === 'ايات'
+    );
   }
   return false;
 }

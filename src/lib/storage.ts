@@ -40,6 +40,10 @@ const DELETED_DEFAULT_CATEGORY_IDS = new Set([
   'general_inbox',
   'favorites',
   'grief_remembrance',
+  'archive',
+  'supplications',
+  'quran_verses',
+  'remembrances',
 ]);
 
 // In-memory fallback only when IndexedDB itself is completely unavailable

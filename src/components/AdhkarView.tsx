@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  CalendarCheck,
   Check,
   CheckCircle2,
   Clock,
@@ -27,6 +28,34 @@ export interface DhikrJsonItem {
 }
 
 const ADHKAR_COUNTERS_KEY = 'raha_adhkar_counters_v1';
+const DAILY_TRACKER_PREFIX = 'raha_daily_adhkar_done_';
+
+export function getTodayDateKey(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function loadDailyDone(dateKey: string): number[] {
+  try {
+    const raw = localStorage.getItem(`${DAILY_TRACKER_PREFIX}${dateKey}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((n) => typeof n === 'number') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDailyDone(dateKey: string, ids: number[]): void {
+  try {
+    localStorage.setItem(`${DAILY_TRACKER_PREFIX}${dateKey}`, JSON.stringify(ids));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const ADHKAR_ITEMS: DhikrJsonItem[] = adhkarJson as DhikrJsonItem[];
 
@@ -90,6 +119,50 @@ export function AdhkarView({ onBackHome, onToast }: AdhkarViewProps) {
   const [counters, setCounters] = useState<Record<number, number>>(() => loadCounters());
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
+  // Daily Adhkar Tracker (persisted in localStorage with YYYY-MM-DD)
+  const [todayKey] = useState<string>(() => getTodayDateKey());
+  const [dailyDoneIds, setDailyDoneIds] = useState<number[]>(() => loadDailyDone(getTodayDateKey()));
+
+  const todayFormatted = useMemo(() => {
+    try {
+      return new Intl.DateTimeFormat('ar-EG', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+      }).format(new Date());
+    } catch {
+      return 'اليوم';
+    }
+  }, []);
+
+  const toggleDailyDone = (id: number) => {
+    setDailyDoneIds((prev) => {
+      const exists = prev.includes(id);
+      const updated = exists ? prev.filter((x) => x !== id) : [...prev, id];
+      saveDailyDone(todayKey, updated);
+      if (!exists) {
+        onToast('تم تسجيل إتمام الورد اليومي لهذا الذكر بنجاح');
+        if (updated.length === ADHKAR_TOTAL_COUNT) {
+          onToast('ما شاء الله مبارك! أتممت الورد اليومي كاملاً، تقبل الله منكم ✨');
+        }
+      } else {
+        onToast('تم إلغاء تحديد الذكر من ورد اليوم');
+      }
+      return updated;
+    });
+  };
+
+  const handleResetDailyDone = () => {
+    setDailyDoneIds([]);
+    saveDailyDone(todayKey, []);
+    onToast('تمت إعادة ضبط متابعة الورد اليومي');
+  };
+
+  const dailyDonePct = useMemo(() => {
+    if (ADHKAR_TOTAL_COUNT === 0) return 0;
+    return Math.min(100, Math.round((dailyDoneIds.length / ADHKAR_TOTAL_COUNT) * 100));
+  }, [dailyDoneIds.length]);
+
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const filteredItems = useMemo(() => {
@@ -127,6 +200,15 @@ export function AdhkarView({ onBackHome, onToast }: AdhkarViewProps) {
       }
       if (nextCount === item.count) {
         onToast(`تم بحمد الله إتمام «${item.title}»`);
+        // Auto-mark daily done
+        setDailyDoneIds((prevDaily) => {
+          if (!prevDaily.includes(item.id)) {
+            const updatedDaily = [...prevDaily, item.id];
+            saveDailyDone(todayKey, updatedDaily);
+            return updatedDaily;
+          }
+          return prevDaily;
+        });
       }
       return updated;
     });
@@ -194,6 +276,72 @@ export function AdhkarView({ onBackHome, onToast }: AdhkarViewProps) {
               <span>التسبيح يُحفظ تلقائياً على جهازك</span>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Daily Adhkar Progress Tracker */}
+      <section
+        aria-label="متابعة الورد اليومي للأذكار"
+        className="rounded-3xl border border-[#CDE5D5] dark:border-[#22402D] bg-[#F4FAF6] dark:bg-[#132018] p-4 sm:p-5 space-y-3.5 shadow-xs"
+      >
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-2xl bg-[#156C36] text-white flex items-center justify-center shrink-0 shadow-xs">
+              <CalendarCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm sm:text-base font-bold text-[#183624] dark:text-[#E8F5ED]">
+                  متابعة الورد اليومي
+                </h2>
+                <span className="text-[11px] font-medium text-[#156C36] dark:text-[#6EE79D] bg-[#E3F4EA] dark:bg-[#193323] px-2 py-0.5 rounded-md">
+                  {todayFormatted}
+                </span>
+              </div>
+              <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                اضغط «تم الورد» أسفل كل ذكر عند قراءته، ويتجدد تلقائياً كل يوم.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs sm:text-sm font-bold text-[#156C36] dark:text-[#6EE79D] tabular-nums bg-white dark:bg-[#1A2E22] px-3 py-1.5 rounded-xl border border-[#CFE7D6] dark:border-[#274833] shadow-2xs">
+              {dailyDoneIds.length} من {ADHKAR_TOTAL_COUNT} ({dailyDonePct}%)
+            </span>
+            {dailyDoneIds.length > 0 && (
+              <button
+                type="button"
+                onClick={handleResetDailyDone}
+                title="إعادة تصفير ورد اليوم"
+                className="min-h-[36px] px-2.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1A2E22] text-xs text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800 transition-colors"
+              >
+                إعادة ضبط
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Visual Progress Bar */}
+        <div className="w-full h-3 rounded-full bg-stone-200/80 dark:bg-stone-800 overflow-hidden relative">
+          <div
+            className="h-full bg-gradient-to-l from-[#15803D] to-[#22C55E] transition-all duration-300 rounded-full"
+            style={{ width: `${dailyDonePct}%` }}
+          />
+        </div>
+
+        <div className="flex items-center justify-between text-xs text-stone-600 dark:text-stone-300 pt-0.5">
+          <span>
+            {dailyDonePct === 100
+              ? '✨ مبارك! أتممت جميع أذكار اليوم، تقبل الله طاعاتكم ونوّر بصائركم.'
+              : dailyDoneIds.length === 0
+                ? 'ابدأ وردك اليوم بذكر الله والاستعانة به'
+                : `متبقي ${ADHKAR_TOTAL_COUNT - dailyDoneIds.length} أذكار لإتمام وردك اليوم.`}
+          </span>
+          {dailyDonePct > 0 && (
+            <span className="font-semibold text-[#156C36] dark:text-[#6EE79D] tabular-nums">
+              {dailyDonePct}% مكتمل
+            </span>
+          )}
         </div>
       </section>
 
@@ -273,6 +421,7 @@ export function AdhkarView({ onBackHome, onToast }: AdhkarViewProps) {
                 ? Math.min(100, Math.round((current / item.count) * 100))
                 : 0;
             const isCopied = copiedId === item.id;
+            const isDailyDone = dailyDoneIds.includes(item.id);
 
             return (
               <article
@@ -334,29 +483,47 @@ export function AdhkarView({ onBackHome, onToast }: AdhkarViewProps) {
                   {item.source}
                 </p>
 
-                {/* Actions: Copy + Tasbeeh Counter (only when count > 1) */}
-                <div className="pt-3 border-t border-stone-200/70 dark:border-[#223529] flex items-center justify-between gap-3 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy(item)}
-                    className={`min-h-[44px] px-4 rounded-xl border text-xs sm:text-sm font-semibold transition-colors flex items-center gap-1.5 ${
-                      isCopied
-                        ? 'bg-[#E6F4EC] dark:bg-[#1A2F22] border-[#156C36]/40 text-[#156C36] dark:text-[#6EE79D]'
-                        : 'bg-white dark:bg-[#19241D] border-stone-200 dark:border-[#2A4234] text-[#1C2420] dark:text-[#EDF2EE] hover:bg-stone-50 dark:hover:bg-[#203026]'
-                    }`}
-                  >
-                    {isCopied ? (
-                      <>
-                        <Check className="w-4 h-4" />
-                        <span>تم النسخ</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-4 h-4" />
-                        <span>نسخ الذكر</span>
-                      </>
-                    )}
-                  </button>
+                {/* Actions: Daily Done Tracker + Copy + Tasbeeh Counter */}
+                <div className="pt-3 border-t border-stone-200/70 dark:border-[#223529] flex items-center justify-between gap-2.5 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => toggleDailyDone(item.id)}
+                      aria-label={`تحديد تم الورد لـ ${item.title}`}
+                      className={`min-h-[44px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 ${
+                        isDailyDone
+                          ? 'bg-[#156C36] dark:bg-[#1F8B49] border-[#156C36] dark:border-[#1F8B49] text-white shadow-xs'
+                          : 'bg-white dark:bg-[#19241D] border-stone-200 dark:border-[#2A4234] text-stone-700 dark:text-stone-300 hover:bg-[#F2F9F4] dark:hover:bg-[#1E2E24]'
+                      }`}
+                    >
+                      <CheckCircle2
+                        className={`w-4 h-4 ${isDailyDone ? 'text-white' : 'text-[#156C36] dark:text-[#6EE79D]'}`}
+                      />
+                      <span>{isDailyDone ? 'تم الورد اليوم ✓' : 'تم الورد'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy(item)}
+                      className={`min-h-[44px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors flex items-center gap-1.5 ${
+                        isCopied
+                          ? 'bg-[#E6F4EC] dark:bg-[#1A2F22] border-[#156C36]/40 text-[#156C36] dark:text-[#6EE79D]'
+                          : 'bg-white dark:bg-[#19241D] border-stone-200 dark:border-[#2A4234] text-[#1C2420] dark:text-[#EDF2EE] hover:bg-stone-50 dark:hover:bg-[#203026]'
+                      }`}
+                    >
+                      {isCopied ? (
+                        <>
+                          <Check className="w-4 h-4" />
+                          <span>تم النسخ</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4" />
+                          <span>نسخ الذكر</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
 
                   {item.count > 1 && (
                     <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">

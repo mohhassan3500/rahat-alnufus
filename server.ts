@@ -18,6 +18,25 @@ async function startServer() {
     void ttsHandler(req, res);
   });
 
+  // Serve single-file app.html directly for view and download
+  app.get('/app.html', (_req, res) => {
+    const appHtmlPath = path.resolve(__dirname, 'app.html');
+    if (fs.existsSync(appHtmlPath)) {
+      res.sendFile(appHtmlPath);
+    } else {
+      res.status(404).send('app.html not found');
+    }
+  });
+
+  app.get('/download/app.html', (_req, res) => {
+    const appHtmlPath = path.resolve(__dirname, 'app.html');
+    if (fs.existsSync(appHtmlPath)) {
+      res.download(appHtmlPath, 'app.html');
+    } else {
+      res.status(404).send('app.html not found');
+    }
+  });
+
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
