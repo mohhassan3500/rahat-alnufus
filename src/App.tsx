@@ -76,8 +76,9 @@ import {
   OpeningAyahBanner,
 } from './components/OpeningAyahBanner';
 import { parseExternalMediaUrl } from './lib/mediaLinks';
+import { initGlobalTtsUnlock, stopGlobalTts } from './lib/ttsPlayer';
 
-const HERO_IMAGE_PATH = '/assets/aistudio/IMG_6802_9d923f90.jpeg';
+const HERO_IMAGE_PATH = '/assets/aistudio/IMG_7130_6c0b78df.jpeg';
 const THEME_STORAGE_KEY = 'raha_theme_mode';
 
 export default function App() {
@@ -390,6 +391,11 @@ export default function App() {
   );
 
   useEffect(() => {
+    const cleanupUnlock = initGlobalTtsUnlock();
+    return cleanupUnlock;
+  }, []);
+
+  useEffect(() => {
     void requestPersistentStorage();
     (async () => {
       await seedSampleDefaultFilesIfNeeded();
@@ -423,6 +429,7 @@ export default function App() {
       setSearchActiveId(null);
       setSearchPlaying(false);
       stopOpeningAyah();
+      stopGlobalTts();
       if (
         selectedCategoryId === 'reflections' ||
         selectedCategoryId === 'adhkar_prayers' ||
@@ -1111,19 +1118,19 @@ export default function App() {
             {/* Attached Serene Calligraphy Welcome Card at Beginning of App */}
             <section className="rounded-3xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#171F1B] overflow-hidden shadow-xs">
               <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
-                <div className="md:col-span-5 bg-[#FAFBF9] dark:bg-[#121815] flex items-center justify-center p-3 sm:p-4">
+                <div className="md:col-span-5 bg-[#0B2239] flex items-center justify-center overflow-hidden relative min-h-[300px] sm:min-h-[340px] md:min-h-[340px]">
                   {!heroImgFailed ? (
                     <img
                       src={HERO_IMAGE_PATH}
-                      alt="ألا بذكر الله تطمئن القلوب"
+                      alt="الذين آمنوا وتطمئن قلوبهم بذكر الله"
                       referrerPolicy="no-referrer"
                       onError={() => setHeroImgFailed(true)}
-                      className="w-full max-h-[240px] md:h-full object-contain rounded-2xl"
+                      className="w-full h-[300px] sm:h-[340px] md:h-full md:absolute md:inset-0 object-cover object-[50%_62%]"
                     />
                   ) : (
-                    <div className="w-full min-h-[180px] rounded-2xl bg-[#F2F9F4] dark:bg-[#132219] flex items-center justify-center p-6 text-center">
-                      <p className="font-display text-2xl font-bold text-[#156C36] dark:text-[#6EE79D]">
-                        أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ
+                    <div className="w-full h-full min-h-[260px] bg-[#0B2239] flex items-center justify-center p-6 text-center">
+                      <p className="font-display text-2xl font-bold text-white">
+                        الَّذِينَ آمَنُوا وَتَطْمَئِنُّ قُلُوبُهُمْ بِذِكْرِ اللَّهِ
                       </p>
                     </div>
                   )}

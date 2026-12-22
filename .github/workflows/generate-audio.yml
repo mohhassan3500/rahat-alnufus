@@ -1,0 +1,67 @@
+name: Generate Card Audio MP3s
+
+on:
+  push:
+    paths:
+      - 'src/data/hadiths.json'
+      - 'src/data/wisdom.json'
+      - 'src/data/teachings.json'
+      - 'src/data/elegy.json'
+      - 'scripts/generate_audio.py'
+      - '.github/workflows/generate-audio.yml'
+  workflow_dispatch:
+    inputs:
+      voice:
+        description: 'Arabic Neural Voice (edge-tts)'
+        required: false
+        default: 'ar-EG-ShakirNeural'
+        type: choice
+        options:
+          - ar-EG-ShakirNeural
+          - ar-EG-SalmaNeural
+      force:
+        description: 'Regenerate all existing MP3 files'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  generate-audio:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install edge-tts
+        run: pip install --upgrade edge-tts
+
+      - name: Generate MP3 files for all cards
+        env:
+          VOICE: ${{ inputs.voice || 'ar-EG-ShakirNeural' }}
+          FORCE_REGENERATE: ${{ inputs.force && '1' || (inputs.voice && inputs.voice != 'ar-EG-ShakirNeural' && '1') || '0' }}
+        run: python3 scripts/generate_audio.py
+
+      - name: Commit and push generated MP3 files
+        env:
+          VOICE: ${{ inputs.voice || 'ar-EG-ShakirNeural' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/audio/card-*.mp3
+          if git diff --cached --quiet; then
+            echo "No audio changes to commit."
+          else
+            git commit -m "chore(audio): generate card MP3 files (${VOICE}) [skip ci]"
+            git push
+          fi

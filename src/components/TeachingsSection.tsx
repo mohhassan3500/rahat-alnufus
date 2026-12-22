@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
   Lightbulb,
-  Square,
-  Volume2,
 } from 'lucide-react';
 import teachingsJson from '../data/teachings.json';
+import { useNeuralReader } from '../hooks/useNeuralReader';
+import { NeuralReadButtons } from './NeuralReadButtons';
 
 export interface TeachingCardItem {
   id: number;
@@ -24,20 +23,6 @@ const TEACHING_ITEMS: TeachingCardItem[] = teachingsJson as TeachingCardItem[];
 
 export const TEACHINGS_TOTAL_COUNT = TEACHING_ITEMS.length;
 
-function pickArabicVoice(): SpeechSynthesisVoice | null {
-  try {
-    const voices = window.speechSynthesis.getVoices();
-    if (!voices || voices.length === 0) return null;
-    return (
-      voices.find((v) => v.lang.toLowerCase() === 'ar-sa') ||
-      voices.find((v) => v.lang.toLowerCase().startsWith('ar')) ||
-      null
-    );
-  } catch {
-    return null;
-  }
-}
-
 interface TeachingsSectionProps {
   onToast: (message: string) => void;
   onBeforeSpeak?: () => void;
@@ -49,75 +34,11 @@ export function TeachingsSection({
   onBeforeSpeak,
   stopSignal = 0,
 }: TeachingsSectionProps) {
-  const [speakingId, setSpeakingId] = useState<number | null>(null);
-
-  const stopSpeech = useCallback(() => {
-    try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
-    } catch {
-      // Ignore cancel errors
-    }
-    setSpeakingId(null);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      stopSpeech();
-    };
-  }, [stopSpeech]);
-
-  useEffect(() => {
-    if (stopSignal > 0) {
-      stopSpeech();
-    }
-  }, [stopSignal, stopSpeech]);
-
-  const handleToggleSpeak = (item: TeachingCardItem) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      onToast('ميزة القراءة الصوتية غير مدعومة في هذا المتصفح');
-      return;
-    }
-
-    if (speakingId === item.id) {
-      stopSpeech();
-      return;
-    }
-
-    onBeforeSpeak?.();
-    stopSpeech();
-
-    try {
-      const stepsSpoken = item.text.replace(/\n+/g, ' ');
-      const spokenText = `${item.title}. التصنيف: ${item.subcategory}. ${stepsSpoken} الفائدة المبسطة: ${item.benefit}`;
-      const utterance = new SpeechSynthesisUtterance(spokenText);
-      utterance.lang = 'ar-SA';
-      utterance.rate = 0.92;
-      utterance.pitch = 1;
-
-      const arabicVoice = pickArabicVoice();
-      if (arabicVoice) {
-        utterance.voice = arabicVoice;
-      }
-
-      utterance.onend = () => {
-        setSpeakingId((prev) => (prev === item.id ? null : prev));
-      };
-      utterance.onerror = (event) => {
-        setSpeakingId((prev) => (prev === item.id ? null : prev));
-        if (event.error !== 'interrupted' && event.error !== 'canceled') {
-          onToast('تعذر تشغيل القراءة الصوتية على هذا الجهاز');
-        }
-      };
-
-      setSpeakingId(item.id);
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      setSpeakingId(null);
-      onToast('تعذر تشغيل القراءة الصوتية على هذا الجهاز');
-    }
-  };
+  const reader = useNeuralReader({
+    onToast,
+    onBeforePlay: onBeforeSpeak,
+    stopSignal,
+  });
 
   return (
     <section className="space-y-4 pt-1" aria-label="بطاقات تعاليم إسلامية عملية">
@@ -135,7 +56,7 @@ export function TeachingsSection({
 
       <div className="grid grid-cols-1 gap-4">
         {TEACHING_ITEMS.map((item) => {
-          const isSpeaking = speakingId === item.id;
+          const isActive = reader.activeId === item.id;
           const stepLines = item.text
             .split('\n')
             .map((line) => line.trim())
@@ -194,7 +115,7 @@ export function TeachingsSection({
                 </div>
               </div>
 
-              {/* Footer: Source & Arabic Read-Aloud Button (no EveryAyah button) */}
+              {/* Footer: Source & Local MP3 Audio Reader (no EveryAyah button) */}
               <div className="pt-3 border-t border-[#E3E7F5] dark:border-[#252C47] flex items-center justify-between gap-3 flex-wrap">
                 <p className="text-xs text-stone-500 dark:text-stone-400">
                   <span className="font-semibold text-stone-600 dark:text-stone-300">
@@ -203,28 +124,14 @@ export function TeachingsSection({
                   {item.source}
                 </p>
 
-                <button
-                  type="button"
-                  onClick={() => handleToggleSpeak(item)}
-                  aria-pressed={isSpeaking}
-                  className={`min-h-[42px] px-4 rounded-xl border text-xs sm:text-sm font-semibold transition-colors inline-flex items-center gap-1.5 shrink-0 ${
-                    isSpeaking
-                      ? 'bg-[#3730A3] border-[#3730A3] text-white dark:bg-[#4F46E5] dark:border-[#4F46E5]'
-                      : 'bg-[#EEF2FC] dark:bg-[#1D2340] border-[#C7D2F4] dark:border-[#364070] text-[#3730A3] dark:text-[#A5B4FC] hover:bg-[#E1E7F9] dark:hover:bg-[#272F54]'
-                  }`}
-                >
-                  {isSpeaking ? (
-                    <>
-                      <Square className="w-3.5 h-3.5 fill-current" />
-                      <span>إيقاف القراءة</span>
-                    </>
-                  ) : (
-                    <>
-                      <Volume2 className="w-4 h-4" />
-                      <span>استمع للقراءة</span>
-                    </>
-                  )}
-                </button>
+                <NeuralReadButtons
+                  isActive={isActive}
+                  isLoading={reader.isLoading}
+                  isPlaying={reader.isPlaying}
+                  accent="indigo"
+                  onPlay={() => reader.togglePlay(item.id)}
+                  onStop={reader.stop}
+                />
               </div>
             </article>
           );

@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Bookmark,
   BookOpen,
   CheckCircle2,
   Lightbulb,
-  Square,
-  Volume2,
 } from 'lucide-react';
 import wisdomJson from '../data/wisdom.json';
+import { useNeuralReader } from '../hooks/useNeuralReader';
+import { NeuralReadButtons } from './NeuralReadButtons';
 
 export interface WisdomCardItem {
   id: number;
@@ -46,20 +46,6 @@ function saveFavorites(ids: Set<number>): void {
   }
 }
 
-function pickArabicVoice(): SpeechSynthesisVoice | null {
-  try {
-    const voices = window.speechSynthesis.getVoices();
-    if (!voices || voices.length === 0) return null;
-    return (
-      voices.find((v) => v.lang.toLowerCase() === 'ar-sa') ||
-      voices.find((v) => v.lang.toLowerCase().startsWith('ar')) ||
-      null
-    );
-  } catch {
-    return null;
-  }
-}
-
 interface WisdomSectionProps {
   onToast: (message: string) => void;
   onBeforeSpeak?: () => void;
@@ -71,32 +57,13 @@ export function WisdomSection({
   onBeforeSpeak,
   stopSignal = 0,
 }: WisdomSectionProps) {
-  const [speakingId, setSpeakingId] = useState<number | null>(null);
+  const reader = useNeuralReader({
+    onToast,
+    onBeforePlay: onBeforeSpeak,
+    stopSignal,
+  });
   const [favoriteIds, setFavoriteIds] = useState<Set<number>>(() => loadFavorites());
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
-
-  const stopSpeech = useCallback(() => {
-    try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
-    } catch {
-      // Ignore cancel errors
-    }
-    setSpeakingId(null);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      stopSpeech();
-    };
-  }, [stopSpeech]);
-
-  useEffect(() => {
-    if (stopSignal > 0) {
-      stopSpeech();
-    }
-  }, [stopSignal, stopSpeech]);
 
   const handleToggleFavorite = (id: number) => {
     setFavoriteIds((prev) => {
@@ -113,50 +80,6 @@ export function WisdomSection({
       );
       return next;
     });
-  };
-
-  const handleToggleSpeak = (item: WisdomCardItem) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      onToast('ميزة القراءة الصوتية غير مدعومة في هذا المتصفح');
-      return;
-    }
-
-    if (speakingId === item.id) {
-      stopSpeech();
-      return;
-    }
-
-    onBeforeSpeak?.();
-    stopSpeech();
-
-    try {
-      const spokenText = `${item.title}. ${item.text} الفائدة: ${item.benefit}`;
-      const utterance = new SpeechSynthesisUtterance(spokenText);
-      utterance.lang = 'ar-SA';
-      utterance.rate = 0.92;
-      utterance.pitch = 1;
-
-      const arabicVoice = pickArabicVoice();
-      if (arabicVoice) {
-        utterance.voice = arabicVoice;
-      }
-
-      utterance.onend = () => {
-        setSpeakingId((prev) => (prev === item.id ? null : prev));
-      };
-      utterance.onerror = (event) => {
-        setSpeakingId((prev) => (prev === item.id ? null : prev));
-        if (event.error !== 'interrupted' && event.error !== 'canceled') {
-          onToast('تعذر تشغيل القراءة الصوتية على هذا الجهاز');
-        }
-      };
-
-      setSpeakingId(item.id);
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      setSpeakingId(null);
-      onToast('تعذر تشغيل القراءة الصوتية على هذا الجهاز');
-    }
   };
 
   const visibleItems = showFavoritesOnly
@@ -216,7 +139,7 @@ export function WisdomSection({
       ) : (
         <div className="grid grid-cols-1 gap-4">
           {visibleItems.map((item) => {
-            const isSpeaking = speakingId === item.id;
+            const isActive = reader.activeId === item.id;
             const isFav = favoriteIds.has(item.id);
 
             return (
@@ -294,28 +217,14 @@ export function WisdomSection({
                     <span>{isFav ? 'محفوظة' : 'حفظ'}</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => handleToggleSpeak(item)}
-                    aria-pressed={isSpeaking}
-                    className={`min-h-[42px] px-4 rounded-xl border text-xs sm:text-sm font-semibold transition-colors inline-flex items-center gap-1.5 shrink-0 ${
-                      isSpeaking
-                        ? 'bg-[#5B21B6] border-[#5B21B6] text-white dark:bg-[#7C3AED] dark:border-[#7C3AED]'
-                        : 'bg-[#F4EFFB] dark:bg-[#251C36] border-[#D7C9EF] dark:border-[#423261] text-[#5B21B6] dark:text-[#C4B5FD] hover:bg-[#EAE0F8] dark:hover:bg-[#312547]'
-                    }`}
-                  >
-                    {isSpeaking ? (
-                      <>
-                        <Square className="w-3.5 h-3.5 fill-current" />
-                        <span>إيقاف القراءة</span>
-                      </>
-                    ) : (
-                      <>
-                        <Volume2 className="w-4 h-4" />
-                        <span>استمع للقراءة</span>
-                      </>
-                    )}
-                  </button>
+                  <NeuralReadButtons
+                    isActive={isActive}
+                    isLoading={reader.isLoading}
+                    isPlaying={reader.isPlaying}
+                    accent="purple"
+                    onPlay={() => reader.togglePlay(item.id)}
+                    onStop={reader.stop}
+                  />
                 </div>
               </article>
             );

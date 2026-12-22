@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
   Lightbulb,
-  Square,
-  Volume2,
 } from 'lucide-react';
 import elegyJson from '../data/elegy.json';
+import { useNeuralReader } from '../hooks/useNeuralReader';
+import { NeuralReadButtons } from './NeuralReadButtons';
 
 export interface ElegyCardItem {
   id: number;
@@ -23,20 +22,6 @@ const ELEGY_ITEMS: ElegyCardItem[] = elegyJson as ElegyCardItem[];
 
 export const ELEGY_TOTAL_COUNT = ELEGY_ITEMS.length;
 
-function pickArabicVoice(): SpeechSynthesisVoice | null {
-  try {
-    const voices = window.speechSynthesis.getVoices();
-    if (!voices || voices.length === 0) return null;
-    return (
-      voices.find((v) => v.lang.toLowerCase() === 'ar-sa') ||
-      voices.find((v) => v.lang.toLowerCase().startsWith('ar')) ||
-      null
-    );
-  } catch {
-    return null;
-  }
-}
-
 interface ElegySectionProps {
   onToast: (message: string) => void;
   onBeforeSpeak?: () => void;
@@ -48,74 +33,11 @@ export function ElegySection({
   onBeforeSpeak,
   stopSignal = 0,
 }: ElegySectionProps) {
-  const [speakingId, setSpeakingId] = useState<number | null>(null);
-
-  const stopSpeech = useCallback(() => {
-    try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
-    } catch {
-      // Ignore cancel errors
-    }
-    setSpeakingId(null);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      stopSpeech();
-    };
-  }, [stopSpeech]);
-
-  useEffect(() => {
-    if (stopSignal > 0) {
-      stopSpeech();
-    }
-  }, [stopSignal, stopSpeech]);
-
-  const handleToggleSpeak = (item: ElegyCardItem) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      onToast('ميزة القراءة الصوتية غير مدعومة في هذا المتصفح');
-      return;
-    }
-
-    if (speakingId === item.id) {
-      stopSpeech();
-      return;
-    }
-
-    onBeforeSpeak?.();
-    stopSpeech();
-
-    try {
-      const spokenText = `${item.title}. ${item.text} الفائدة: ${item.benefit}`;
-      const utterance = new SpeechSynthesisUtterance(spokenText);
-      utterance.lang = 'ar-SA';
-      utterance.rate = 0.92;
-      utterance.pitch = 1;
-
-      const arabicVoice = pickArabicVoice();
-      if (arabicVoice) {
-        utterance.voice = arabicVoice;
-      }
-
-      utterance.onend = () => {
-        setSpeakingId((prev) => (prev === item.id ? null : prev));
-      };
-      utterance.onerror = (event) => {
-        setSpeakingId((prev) => (prev === item.id ? null : prev));
-        if (event.error !== 'interrupted' && event.error !== 'canceled') {
-          onToast('تعذر تشغيل القراءة الصوتية على هذا الجهاز');
-        }
-      };
-
-      setSpeakingId(item.id);
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      setSpeakingId(null);
-      onToast('تعذر تشغيل القراءة الصوتية على هذا الجهاز');
-    }
-  };
+  const reader = useNeuralReader({
+    onToast,
+    onBeforePlay: onBeforeSpeak,
+    stopSignal,
+  });
 
   return (
     <section className="space-y-4 pt-1" aria-label="تأملات ومواعظ في الرثاء وتذكر الآخرة">
@@ -133,7 +55,7 @@ export function ElegySection({
 
       <div className="grid grid-cols-1 gap-4">
         {ELEGY_ITEMS.map((item) => {
-          const isSpeaking = speakingId === item.id;
+          const isActive = reader.activeId === item.id;
 
           return (
             <article
@@ -186,7 +108,7 @@ export function ElegySection({
                 </div>
               </div>
 
-              {/* Footer: Source & Arabic Read-Aloud Toggle (no EveryAyah button) */}
+              {/* Footer: Source & Local MP3 Audio Reader (no EveryAyah button) */}
               <div className="pt-3 border-t border-[#EAE3F3] dark:border-[#2E2740] flex items-center justify-between gap-3 flex-wrap">
                 <p className="text-xs text-stone-500 dark:text-stone-400">
                   <span className="font-semibold text-stone-600 dark:text-stone-300">
@@ -195,28 +117,14 @@ export function ElegySection({
                   {item.source}
                 </p>
 
-                <button
-                  type="button"
-                  onClick={() => handleToggleSpeak(item)}
-                  aria-pressed={isSpeaking}
-                  className={`min-h-[42px] px-4 rounded-xl border text-xs sm:text-sm font-semibold transition-colors inline-flex items-center gap-1.5 shrink-0 ${
-                    isSpeaking
-                      ? 'bg-[#5B21B6] border-[#5B21B6] text-white dark:bg-[#7C3AED] dark:border-[#7C3AED]'
-                      : 'bg-[#F3EFF9] dark:bg-[#241E33] border-[#D4CAE6] dark:border-[#423659] text-[#5B21B6] dark:text-[#C4B5FD] hover:bg-[#EAE2F6] dark:hover:bg-[#302744]'
-                  }`}
-                >
-                  {isSpeaking ? (
-                    <>
-                      <Square className="w-3.5 h-3.5 fill-current" />
-                      <span>إيقاف القراءة</span>
-                    </>
-                  ) : (
-                    <>
-                      <Volume2 className="w-4 h-4" />
-                      <span>استمع للقراءة</span>
-                    </>
-                  )}
-                </button>
+                <NeuralReadButtons
+                  isActive={isActive}
+                  isLoading={reader.isLoading}
+                  isPlaying={reader.isPlaying}
+                  accent="purple"
+                  onPlay={() => reader.togglePlay(item.id)}
+                  onStop={reader.stop}
+                />
               </div>
             </article>
           );
