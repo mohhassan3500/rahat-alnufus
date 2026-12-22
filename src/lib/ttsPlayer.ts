@@ -1,6 +1,4 @@
-export const TTS_MAX_CHUNK_LENGTH = 180;
 const TTS_ERROR_MESSAGE = 'تعذر تشغيل الصوت';
-const REQUEST_TIMEOUT_MS = 12000;
 
 // Tiny valid silent PCM WAV for iOS Safari autoplay unlock on first user gesture
 const SILENT_AUDIO_DATA_URI =
@@ -14,117 +12,30 @@ export interface TtsState {
   chunkTotal: number;
 }
 
-interface TtsSession {
-  id: number;
-  ownerKey: string;
-  chunks: string[];
-  chunkIndex: number;
-  onToast: (message: string) => void;
-}
-
 let cachedAudio: HTMLAudioElement | null = null;
 let audioUnlocked = false;
 let unlockBound = false;
-let sessionCounter = 0;
-let activeSession: TtsSession | null = null;
-let timeoutHandle: number | null = null;
+let activeOwnerKey: string | null = null;
+let activeIsPlaying = false;
+let activeIsLoading = false;
 const stateListeners = new Set<(state: TtsState) => void>();
 
-export function buildTtsApiUrl(chunk: string): string {
-  return `/api/tts?text=${encodeURIComponent(chunk)}`;
-}
-
-function cleanTextForSpeech(rawText: string): string {
-  return rawText
-    .replace(/ﷺ/g, 'صلى الله عليه وسلم')
-    .replace(/\r\n|\r/g, '\n')
-    .replace(/^\s*(?:\d+|[٠-٩]+)\s*[.\-)\]]\s*/gm, '')
-    .replace(/\n+/g, '. ')
-    .replace(
-      /[^\u0600-\u06FF\u064B-\u065F\u0670\u0660-\u06690-9a-zA-Z\s.,!?؟؛:،\-()"'«»]/g,
-      ' ',
-    )
-    .replace(/(?:\.\s*){2,}/g, '. ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function splitSpeechIntoChunks(
-  rawText: string,
-  maxLen = TTS_MAX_CHUNK_LENGTH,
-): string[] {
-  const cleaned = cleanTextForSpeech(rawText);
-  if (!cleaned) return [];
-  if (cleaned.length <= maxLen) return [cleaned];
-
-  const sentences = cleaned
-    .split(/(?:(?<=(?<!\d)\.)|(?<=[!?؟؛:]))\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  const chunks: string[] = [];
-  let current = '';
-
-  const pushLong = (piece: string) => {
-    let buf = '';
-    for (const word of piece.split(/\s+/)) {
-      const candidate = buf ? `${buf} ${word}` : word;
-      if (candidate.length <= maxLen) {
-        buf = candidate;
-      } else {
-        if (buf) chunks.push(buf);
-        let rest = word;
-        while (rest.length > maxLen) {
-          chunks.push(rest.slice(0, maxLen));
-          rest = rest.slice(maxLen);
-        }
-        buf = rest;
-      }
-    }
-    if (buf) chunks.push(buf);
-  };
-
-  for (const sentence of sentences) {
-    if (sentence.length > maxLen) {
-      if (current) {
-        chunks.push(current);
-        current = '';
-      }
-      pushLong(sentence);
-      continue;
-    }
-    const candidate = current ? `${current} ${sentence}` : sentence;
-    if (candidate.length <= maxLen) {
-      current = candidate;
-    } else {
-      if (current) chunks.push(current);
-      current = sentence;
-    }
-  }
-  if (current) chunks.push(current);
-  return chunks;
-}
-
-function clearRequestTimeout(): void {
-  if (timeoutHandle !== null && typeof window !== 'undefined') {
-    window.clearTimeout(timeoutHandle);
-    timeoutHandle = null;
-  }
-}
-
-function emitState(partial?: Partial<TtsState>): void {
+function emitState(ownerKey: string | null, isLoading: boolean, isPlaying: boolean): void {
+  activeOwnerKey = ownerKey;
+  activeIsLoading = isLoading;
+  activeIsPlaying = isPlaying;
   const snapshot: TtsState = {
-    ownerKey: activeSession ? activeSession.ownerKey : null,
-    isLoading: partial?.isLoading ?? false,
-    isPlaying: partial?.isPlaying ?? false,
-    chunkIndex: activeSession ? activeSession.chunkIndex + 1 : 0,
-    chunkTotal: activeSession ? activeSession.chunks.length : 0,
+    ownerKey,
+    isLoading,
+    isPlaying,
+    chunkIndex: isPlaying || isLoading ? 1 : 0,
+    chunkTotal: isPlaying || isLoading ? 1 : 0,
   };
   for (const listener of stateListeners) {
     try {
       listener(snapshot);
     } catch {
-      // Ignore subscriber errors
+      // Ignore
     }
   }
 }
@@ -134,83 +45,6 @@ export function subscribeTts(listener: (state: TtsState) => void): () => void {
   return () => {
     stateListeners.delete(listener);
   };
-}
-
-function failSession(session: TtsSession): void {
-  clearRequestTimeout();
-  if (!activeSession || activeSession.id !== session.id) return;
-  const toastFn = session.onToast;
-  stopGlobalTts();
-  toastFn(TTS_ERROR_MESSAGE);
-}
-
-function playChunkSync(session: TtsSession, index: number): void {
-  clearRequestTimeout();
-  if (!activeSession || activeSession.id !== session.id) return;
-
-  if (index >= session.chunks.length) {
-    stopGlobalTts();
-    return;
-  }
-
-  const audio = getGlobalTtsAudio();
-  if (!audio) {
-    failSession(session);
-    return;
-  }
-
-  session.chunkIndex = index;
-  // Show loading state cleanly (button displays "جاري تجهيز الصوت" for the first chunk)
-  emitState({ isLoading: true, isPlaying: false });
-
-  const url = buildTtsApiUrl(session.chunks[index]);
-  audio.muted = false;
-  audio.volume = 1;
-  audio.src = url;
-
-  if (typeof window !== 'undefined') {
-    timeoutHandle = window.setTimeout(() => {
-      if (
-        activeSession &&
-        activeSession.id === session.id &&
-        activeSession.chunkIndex === index &&
-        audio.paused
-      ) {
-        failSession(session);
-      }
-    }, REQUEST_TIMEOUT_MS);
-  }
-
-  try {
-    // Synchronous audio.play() inside click handler for iOS Safari
-    const playPromise = audio.play();
-    if (playPromise && typeof playPromise.then === 'function') {
-      playPromise
-        .then(() => {
-          if (
-            activeSession &&
-            activeSession.id === session.id &&
-            activeSession.chunkIndex === index
-          ) {
-            clearRequestTimeout();
-            emitState({ isLoading: false, isPlaying: true });
-          }
-        })
-        .catch((err: unknown) => {
-          if (
-            !activeSession ||
-            activeSession.id !== session.id ||
-            activeSession.chunkIndex !== index
-          ) {
-            return;
-          }
-          if (err instanceof DOMException && err.name === 'AbortError') return;
-          failSession(session);
-        });
-    }
-  } catch {
-    failSession(session);
-  }
 }
 
 export function getGlobalTtsAudio(): HTMLAudioElement | null {
@@ -224,45 +58,29 @@ export function getGlobalTtsAudio(): HTMLAudioElement | null {
   try {
     audio.setAttribute('playsinline', 'true');
   } catch {
-    // Ignore attribute errors
+    // Ignore
   }
 
-  audio.onwaiting = () => {
-    if (activeSession) {
-      emitState({ isLoading: true, isPlaying: false });
-    }
-  };
-  audio.oncanplay = () => {
-    if (activeSession && !audio.paused) {
-      clearRequestTimeout();
-      emitState({ isLoading: false, isPlaying: true });
-    }
-  };
   audio.onplaying = () => {
-    if (activeSession) {
-      clearRequestTimeout();
-      emitState({ isLoading: false, isPlaying: true });
+    if (activeOwnerKey) {
+      emitState(activeOwnerKey, false, true);
     }
   };
   audio.onpause = () => {
-    if (activeSession && !audio.ended) {
-      emitState({ isLoading: false, isPlaying: false });
+    if (activeOwnerKey && !audio.ended) {
+      emitState(activeOwnerKey, false, false);
     }
   };
   audio.onended = () => {
-    clearRequestTimeout();
-    const session = activeSession;
-    if (!session) return;
-    if (session.chunkIndex + 1 < session.chunks.length) {
-      playChunkSync(session, session.chunkIndex + 1);
-    } else {
-      stopGlobalTts();
-    }
+    stopGlobalTts();
   };
   audio.onerror = () => {
-    const session = activeSession;
-    if (!session || !audio.getAttribute('src')) return;
-    failSession(session);
+    const key = activeOwnerKey;
+    stopGlobalTts();
+    if (key) {
+      // If audio file doesn't exist, try falling back to standard /api/tts or show error
+      console.warn('Local card audio failed to load');
+    }
   };
 
   cachedAudio = audio;
@@ -270,33 +88,20 @@ export function getGlobalTtsAudio(): HTMLAudioElement | null {
 }
 
 export function stopGlobalTts(): void {
-  clearRequestTimeout();
-  sessionCounter += 1;
-  activeSession = null;
   if (cachedAudio) {
     try {
       cachedAudio.pause();
       cachedAudio.currentTime = 0;
-    } catch {
-      // Ignore pause/seek errors
-    }
-    try {
       cachedAudio.removeAttribute('src');
     } catch {
-      // Ignore attribute removal errors
+      // Ignore
     }
   }
-  emitState({
-    ownerKey: null,
-    isLoading: false,
-    isPlaying: false,
-    chunkIndex: 0,
-    chunkTotal: 0,
-  });
+  emitState(null, false, false);
 }
 
 export function getActiveTtsOwnerKey(): string | null {
-  return activeSession ? activeSession.ownerKey : null;
+  return activeOwnerKey;
 }
 
 export function initGlobalTtsUnlock(): () => void {
@@ -324,7 +129,7 @@ export function initGlobalTtsUnlock(): () => void {
     ) {
       return;
     }
-    if (activeSession) {
+    if (activeOwnerKey) {
       audioUnlocked = true;
       removeListeners();
       return;
@@ -342,14 +147,14 @@ export function initGlobalTtsUnlock(): () => void {
       const p = audio.play();
       if (p && typeof p.then === 'function') {
         p.then(() => {
-          if (!activeSession) {
+          if (!activeOwnerKey) {
             audio.pause();
             audio.currentTime = 0;
             audio.muted = false;
             audio.removeAttribute('src');
           }
         }).catch(() => {
-          if (!activeSession) {
+          if (!activeOwnerKey) {
             audio.muted = false;
             audio.removeAttribute('src');
           }
@@ -379,37 +184,75 @@ export function initGlobalTtsUnlock(): () => void {
   };
 }
 
-export function playCardTts(
+export function playCardAudio(
   ownerKey: string,
-  rawText: string,
+  cardId: number,
+  fallbackText: string | undefined,
   onToast: (message: string) => void,
 ): void {
-  const chunks = splitSpeechIntoChunks(rawText, TTS_MAX_CHUNK_LENGTH);
-  if (chunks.length === 0) {
+  audioUnlocked = true;
+
+  const audio = getGlobalTtsAudio();
+  if (!audio) {
     onToast(TTS_ERROR_MESSAGE);
     return;
   }
 
-  audioUnlocked = true;
-  clearRequestTimeout();
-
-  sessionCounter += 1;
-  const session: TtsSession = {
-    id: sessionCounter,
-    ownerKey,
-    chunks,
-    chunkIndex: 0,
-    onToast,
-  };
-  activeSession = session;
-
-  if (cachedAudio) {
-    try {
-      cachedAudio.pause();
-    } catch {
-      // Ignore pause errors
-    }
+  try {
+    audio.pause();
+    audio.currentTime = 0;
+  } catch {
+    // Ignore
   }
 
-  playChunkSync(session, 0);
+  emitState(ownerKey, true, false);
+
+  const audioPath = `/audio/card-${cardId}.mp3`;
+  audio.muted = false;
+  audio.volume = 1;
+  audio.src = audioPath;
+
+  try {
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          if (activeOwnerKey === ownerKey) {
+            emitState(ownerKey, false, true);
+          }
+        })
+        .catch(() => {
+          // If local audio file fails or is missing, fallback to /api/tts
+          if (fallbackText) {
+            audio.src = `/api/tts?text=${encodeURIComponent(fallbackText)}`;
+            audio.play().then(() => {
+              if (activeOwnerKey === ownerKey) {
+                emitState(ownerKey, false, true);
+              }
+            }).catch(() => {
+              stopGlobalTts();
+              onToast(TTS_ERROR_MESSAGE);
+            });
+          } else {
+            stopGlobalTts();
+            onToast(TTS_ERROR_MESSAGE);
+          }
+        });
+    }
+  } catch {
+    if (fallbackText) {
+      audio.src = `/api/tts?text=${encodeURIComponent(fallbackText)}`;
+      audio.play().then(() => {
+        if (activeOwnerKey === ownerKey) {
+          emitState(ownerKey, false, true);
+        }
+      }).catch(() => {
+        stopGlobalTts();
+        onToast(TTS_ERROR_MESSAGE);
+      });
+    } else {
+      stopGlobalTts();
+      onToast(TTS_ERROR_MESSAGE);
+    }
+  }
 }

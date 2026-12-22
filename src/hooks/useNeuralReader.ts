@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   getActiveTtsOwnerKey,
-  playCardTts,
+  playCardAudio,
   stopGlobalTts,
   subscribeTts,
   TtsState,
@@ -66,7 +66,7 @@ export function useNeuralReader({
 
       onBeforePlay?.();
       // Synchronous audio.play() inside click handler for iOS Safari
-      playCardTts(ownerKey, rawText, onToast);
+      playCardAudio(ownerKey, cardId, rawText, onToast);
     },
     [onBeforePlay, onToast, state.isLoading, state.isPlaying, state.ownerKey],
   );

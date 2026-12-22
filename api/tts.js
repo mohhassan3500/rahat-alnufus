@@ -2,8 +2,8 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 const EDGE_VOICE = 'ar-EG-ShakirNeural';
 const EDGE_LOCALE = 'ar-EG';
-const EDGE_MAX_RETRIES = 2;
-const EDGE_TIMEOUT_MS = 10000;
+const EDGE_MAX_RETRIES = 3;
+const EDGE_TIMEOUT_MS = 15000;
 
 const GOOGLE_TTS_BASE = 'https://translate.google.com/translate_tts';
 const VOICERSS_BASE = 'https://api.voicerss.org/';
@@ -87,15 +87,7 @@ async function synthesizeWithEdgeAttempt(text) {
 }
 
 async function synthesizeWithEdge(text) {
-  let lastError = null;
-  for (let attempt = 1; attempt <= EDGE_MAX_RETRIES; attempt += 1) {
-    try {
-      return await synthesizeWithEdgeAttempt(text);
-    } catch (err) {
-      lastError = err;
-    }
-  }
-  throw lastError || new Error('Edge TTS failed');
+  return await synthesizeWithEdgeAttempt(text);
 }
 
 async function fetchWithTimeout(url, options = {}) {
@@ -184,18 +176,18 @@ export default async function handler(req, res) {
   let engine = '';
 
   try {
-    audioBuffer = await synthesizeWithEdge(safeText);
-    engine = 'edge-ar-EG-ShakirNeural';
-  } catch (edgeErr) {
-    console.warn('Edge TTS failed, trying Google Translate TTS:', edgeErr?.message || edgeErr);
+    audioBuffer = await synthesizeWithGoogle(safeText);
+    engine = 'google-ar';
+  } catch (googleErr) {
+    console.warn('Google TTS failed, trying Edge TTS:', googleErr?.message || googleErr);
   }
 
   if (!audioBuffer) {
     try {
-      audioBuffer = await synthesizeWithGoogle(safeText);
-      engine = 'google-ar';
-    } catch (googleErr) {
-      console.warn('Google TTS failed, trying VoiceRSS ar-eg:', googleErr?.message || googleErr);
+      audioBuffer = await synthesizeWithEdge(safeText);
+      engine = 'edge-ar-EG-ShakirNeural';
+    } catch (edgeErr) {
+      console.warn('Edge TTS failed, trying VoiceRSS ar-eg:', edgeErr?.message || edgeErr);
     }
   }
 
