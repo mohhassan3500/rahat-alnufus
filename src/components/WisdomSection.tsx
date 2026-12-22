@@ -222,7 +222,12 @@ export function WisdomSection({
                     isLoading={reader.isLoading}
                     isPlaying={reader.isPlaying}
                     accent="purple"
-                    onPlay={() => reader.togglePlay(item.id)}
+                    onPlay={() =>
+                      reader.togglePlay(
+                        item.id,
+                        `${item.title}. ${item.text}. الفائدة: ${item.benefit}`,
+                      )
+                    }
                     onStop={reader.stop}
                   />
                 </div>

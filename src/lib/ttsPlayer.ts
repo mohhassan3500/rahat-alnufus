@@ -1,5 +1,8 @@
 const AUDIO_PENDING_MESSAGE = 'جاري تجهيز الصوت';
 const REQUEST_TIMEOUT_MS = 10000;
+const STREAMELEMENTS_BASE = 'https://api.streamelements.com/kappa/v2/speech';
+const STREAMELEMENTS_FALLBACK_VOICE = 'ar-SA-HamedNeural';
+const STREAMELEMENTS_MAX_CHUNK = 180;
 
 // Tiny valid silent PCM WAV for iOS Safari autoplay unlock on first user gesture
 const SILENT_AUDIO_DATA_URI =
@@ -14,6 +17,9 @@ export interface TtsState {
 interface AudioSession {
   id: number;
   ownerKey: string;
+  mode: 'local' | 'streamelements';
+  chunks: string[];
+  chunkIndex: number;
   onToast: (message: string) => void;
 }
 
@@ -27,6 +33,75 @@ const stateListeners = new Set<(state: TtsState) => void>();
 
 export function buildCardAudioUrl(cardId: number): string {
   return `/audio/card-${cardId}.mp3`;
+}
+
+export function buildStreamElementsUrl(chunk: string): string {
+  return `${STREAMELEMENTS_BASE}?voice=${STREAMELEMENTS_FALLBACK_VOICE}&text=${encodeURIComponent(chunk)}`;
+}
+
+function cleanTextForSpeech(rawText: string): string {
+  return rawText
+    .replace(/ﷺ/g, 'صلى الله عليه وسلم')
+    .replace(/\r\n|\r/g, '\n')
+    .replace(/^\s*(?:\d+|[٠-٩]+)\s*[.\-)\]]\s*/gm, '')
+    .replace(/\n+/g, '. ')
+    .replace(/[^\u0600-\u06FF\u064B-\u065F\u0670\u0660-\u06690-9a-zA-Z\s.,!?؟؛:،\-()"'«»]/g, ' ')
+    .replace(/(?:\.\s*){2,}/g, '. ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function splitSpeechIntoChunks(rawText: string, maxLen = STREAMELEMENTS_MAX_CHUNK): string[] {
+  const cleaned = cleanTextForSpeech(rawText);
+  if (!cleaned) return [];
+  if (cleaned.length <= maxLen) return [cleaned];
+
+  const sentences = cleaned
+    .split(/(?:(?<=(?<!\d)\.)|(?<=[!?؟؛:]))\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const chunks: string[] = [];
+  let current = '';
+
+  const pushLong = (piece: string) => {
+    let buf = '';
+    for (const word of piece.split(/\s+/)) {
+      const candidate = buf ? `${buf} ${word}` : word;
+      if (candidate.length <= maxLen) {
+        buf = candidate;
+      } else {
+        if (buf) chunks.push(buf);
+        let rest = word;
+        while (rest.length > maxLen) {
+          chunks.push(rest.slice(0, maxLen));
+          rest = rest.slice(maxLen);
+        }
+        buf = rest;
+      }
+    }
+    if (buf) chunks.push(buf);
+  };
+
+  for (const sentence of sentences) {
+    if (sentence.length > maxLen) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      pushLong(sentence);
+      continue;
+    }
+    const candidate = current ? `${current} ${sentence}` : sentence;
+    if (candidate.length <= maxLen) {
+      current = candidate;
+    } else {
+      if (current) chunks.push(current);
+      current = sentence;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
 }
 
 function clearRequestTimeout(): void {
@@ -64,6 +139,81 @@ function failSession(session: AudioSession): void {
   const toastFn = session.onToast;
   stopGlobalTts();
   toastFn(AUDIO_PENDING_MESSAGE);
+}
+
+function armTimeout(session: AudioSession, audio: HTMLAudioElement, srcSnapshot: string): void {
+  clearRequestTimeout();
+  if (typeof window !== 'undefined') {
+    timeoutHandle = window.setTimeout(() => {
+      if (
+        activeSession &&
+        activeSession.id === session.id &&
+        audio.getAttribute('src') === srcSnapshot &&
+        audio.paused
+      ) {
+        handleSessionError(session);
+      }
+    }, REQUEST_TIMEOUT_MS);
+  }
+}
+
+function playStreamElementsChunk(session: AudioSession, index: number): void {
+  clearRequestTimeout();
+  if (!activeSession || activeSession.id !== session.id) return;
+  if (index >= session.chunks.length) {
+    stopGlobalTts();
+    return;
+  }
+
+  const audio = getGlobalTtsAudio();
+  if (!audio) {
+    failSession(session);
+    return;
+  }
+
+  session.mode = 'streamelements';
+  session.chunkIndex = index;
+  emitState({ isLoading: true, isPlaying: false });
+
+  const url = buildStreamElementsUrl(session.chunks[index]);
+  audio.muted = false;
+  audio.volume = 1;
+  audio.src = url;
+  armTimeout(session, audio, url);
+
+  try {
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          if (
+            activeSession &&
+            activeSession.id === session.id &&
+            activeSession.mode === 'streamelements' &&
+            activeSession.chunkIndex === index
+          ) {
+            clearRequestTimeout();
+            emitState({ isLoading: false, isPlaying: true });
+          }
+        })
+        .catch((err: unknown) => {
+          if (!activeSession || activeSession.id !== session.id) return;
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          failSession(session);
+        });
+    }
+  } catch {
+    failSession(session);
+  }
+}
+
+function handleSessionError(session: AudioSession): void {
+  if (!activeSession || activeSession.id !== session.id) return;
+  if (session.mode === 'local' && session.chunks.length > 0) {
+    playStreamElementsChunk(session, 0);
+    return;
+  }
+  failSession(session);
 }
 
 export function getGlobalTtsAudio(): HTMLAudioElement | null {
@@ -104,13 +254,21 @@ export function getGlobalTtsAudio(): HTMLAudioElement | null {
   };
   audio.onended = () => {
     clearRequestTimeout();
-    if (!activeSession) return;
+    const session = activeSession;
+    if (!session) return;
+    if (
+      session.mode === 'streamelements' &&
+      session.chunkIndex + 1 < session.chunks.length
+    ) {
+      playStreamElementsChunk(session, session.chunkIndex + 1);
+      return;
+    }
     stopGlobalTts();
   };
   audio.onerror = () => {
     const session = activeSession;
     if (!session || !audio.getAttribute('src')) return;
-    failSession(session);
+    handleSessionError(session);
   };
 
   cachedAudio = audio;
@@ -224,6 +382,7 @@ export function initGlobalTtsUnlock(): () => void {
 export function playCardAudio(
   ownerKey: string,
   cardId: number,
+  rawText: string | undefined,
   onToast: (message: string) => void,
 ): void {
   audioUnlocked = true;
@@ -233,6 +392,9 @@ export function playCardAudio(
   const session: AudioSession = {
     id: sessionCounter,
     ownerKey,
+    mode: 'local',
+    chunks: rawText ? splitSpeechIntoChunks(rawText) : [],
+    chunkIndex: 0,
     onToast,
   };
   activeSession = session;
@@ -251,17 +413,11 @@ export function playCardAudio(
 
   emitState({ isLoading: true, isPlaying: false });
 
+  const localUrl = buildCardAudioUrl(cardId);
   audio.muted = false;
   audio.volume = 1;
-  audio.src = buildCardAudioUrl(cardId);
-
-  if (typeof window !== 'undefined') {
-    timeoutHandle = window.setTimeout(() => {
-      if (activeSession && activeSession.id === session.id && audio.paused) {
-        failSession(session);
-      }
-    }, REQUEST_TIMEOUT_MS);
-  }
+  audio.src = localUrl;
+  armTimeout(session, audio, localUrl);
 
   try {
     // Synchronous audio.play() inside click handler for iOS Safari
@@ -269,20 +425,22 @@ export function playCardAudio(
     if (playPromise && typeof playPromise.then === 'function') {
       playPromise
         .then(() => {
-          if (activeSession && activeSession.id === session.id) {
+          if (
+            activeSession &&
+            activeSession.id === session.id &&
+            activeSession.mode === 'local'
+          ) {
             clearRequestTimeout();
             emitState({ isLoading: false, isPlaying: true });
           }
         })
         .catch((err: unknown) => {
-          if (!activeSession || activeSession.id !== session.id) {
-            return;
-          }
+          if (!activeSession || activeSession.id !== session.id) return;
           if (err instanceof DOMException && err.name === 'AbortError') return;
-          failSession(session);
+          handleSessionError(session);
         });
     }
   } catch {
-    failSession(session);
+    handleSessionError(session);
   }
 }

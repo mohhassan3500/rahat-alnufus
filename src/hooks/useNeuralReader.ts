@@ -55,7 +55,7 @@ export function useNeuralReader({
   }, []);
 
   const togglePlay = useCallback(
-    (cardId: number) => {
+    (cardId: number, rawText?: string) => {
       const ownerKey = `${OWNER_PREFIX}${cardId}`;
       if (state.ownerKey === ownerKey && (state.isLoading || state.isPlaying)) {
         stopGlobalTts();
@@ -64,7 +64,7 @@ export function useNeuralReader({
 
       onBeforePlay?.();
       // Synchronous audio.play() inside click handler for iOS Safari
-      playCardAudio(ownerKey, cardId, onToast);
+      playCardAudio(ownerKey, cardId, rawText, onToast);
     },
     [onBeforePlay, onToast, state.isLoading, state.isPlaying, state.ownerKey],
   );

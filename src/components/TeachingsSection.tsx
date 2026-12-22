@@ -129,7 +129,12 @@ export function TeachingsSection({
                   isLoading={reader.isLoading}
                   isPlaying={reader.isPlaying}
                   accent="indigo"
-                  onPlay={() => reader.togglePlay(item.id)}
+                  onPlay={() =>
+                    reader.togglePlay(
+                      item.id,
+                      `${item.title}. التصنيف: ${item.subcategory}. ${item.text}. الفائدة المبسطة: ${item.benefit}`,
+                    )
+                  }
                   onStop={reader.stop}
                 />
               </div>
