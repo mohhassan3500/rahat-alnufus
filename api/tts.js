@@ -3,7 +3,7 @@ export const maxDuration = 60;
 // Strictly locked to Male Egyptian Neural voice via Nutq.online
 const LOCKED_VOICE = 'ar-EG-ShakirNeural';
 const NUTQ_API_URL = 'https://nutq.online/api/generate';
-const MAX_TEXT_LENGTH = 500;
+const MAX_TEXT_LENGTH = 120;
 const FETCH_TIMEOUT_MS = 55000;
 
 // In-memory LRU-style cache for fast repeat playback and minimal upstream requests
@@ -116,21 +116,21 @@ function sendAudioResponse(req, res, buffer, engine, isHit) {
   const cacheHeader = 'public, max-age=86400';
   const totalLength = buffer.length;
 
-  res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Content-Type', 'audio/mpeg');
+  res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Cache-Control', cacheHeader);
   res.setHeader('X-TTS-Voice', LOCKED_VOICE);
   res.setHeader('X-TTS-Engine', engine);
   res.setHeader('X-TTS-Cache', isHit ? 'HIT' : 'MISS');
 
-  // Support Safari HTTP Range requests cleanly
+  // Support HTTP Range requests (Safari sends bytes=0-1 / bytes=0- for audio playback)
   const range = req.headers.range;
   if (range && range.startsWith('bytes=')) {
     const parts = range.replace(/bytes=/, '').split('-');
     const start = parseInt(parts[0], 10) || 0;
-    const end = parts[1] ? parseInt(parts[1], 10) : totalLength - 1;
+    const end = parts[1] ? Math.min(parseInt(parts[1], 10), totalLength - 1) : totalLength - 1;
 
-    if (start >= totalLength || end >= totalLength || start > end) {
+    if (start >= totalLength || start < 0 || start > end) {
       res.setHeader('Content-Range', `bytes */${totalLength}`);
       res.status(416).end();
       return;
@@ -140,16 +140,24 @@ function sendAudioResponse(req, res, buffer, engine, isHit) {
     res.status(206);
     res.setHeader('Content-Range', `bytes ${start}-${end}/${totalLength}`);
     res.setHeader('Content-Length', String(chunk.length));
-    res.send(chunk);
+    if (req.method === 'HEAD') {
+      res.end();
+    } else {
+      res.send(chunk);
+    }
     return;
   }
 
   res.setHeader('Content-Length', String(totalLength));
-  res.status(200).send(buffer);
+  if (req.method === 'HEAD') {
+    res.status(200).end();
+  } else {
+    res.status(200).send(buffer);
+  }
 }
 
 export default async function handler(req, res) {
-  if (req.method !== 'GET') {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }

@@ -19,15 +19,15 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="app-version" content="2026.12.23.v17" />
+    <meta name="app-version" content="2026.12.23.v18" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
     <meta name="apple-mobile-web-app-title" content="راحة النفوس" />
-    <link rel="manifest" href="/manifest.json?v=17" />
-    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=17" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=17" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=17" />
+    <link rel="manifest" href="/manifest.json?v=18" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=18" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=18" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=18" />
     <script>
       try {
         if (localStorage.getItem('raha_theme_mode') === 'dark') {
@@ -35,8 +35,8 @@
         }
       } catch (e) {}
       try {
-        var APP_VERSION = '2026.12.23.v17';
-        var CURRENT_TTS_KEY = 'raha_tts_cache_v17';
+        var APP_VERSION = '2026.12.23.v18';
+        var CURRENT_TTS_KEY = 'raha_tts_cache_v18';
         var purgeOldAudioKeys = function (store) {
           if (!store) return;
           for (var i = store.length - 1; i >= 0; i--) {
@@ -56,16 +56,14 @@
             });
           }).catch(function () {});
         }
-        if (window.localStorage.getItem('raha_app_version') !== APP_VERSION) {
-          window.localStorage.setItem('raha_app_version', APP_VERSION);
-          if ('caches' in window && window.caches && window.caches.keys) {
-            window.caches.keys().then(function (names) {
-              names.forEach(function (name) {
-                window.caches.delete(name);
-              });
-            }).catch(function () {});
-          }
+        if ('caches' in window && window.caches && window.caches.keys) {
+          window.caches.keys().then(function (names) {
+            names.forEach(function (name) {
+              window.caches.delete(name);
+            });
+          }).catch(function () {});
         }
+        window.localStorage.setItem('raha_app_version', APP_VERSION);
       } catch (e) {}
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -21224,16 +21222,16 @@ function getReflectionAyahAudio(item) {
 *
 * Characteristics:
 * - Cleans Arabic text identically to /api/tts (replaces ﷺ, ۝, strips tashkeel, emojis, brackets, asterisks, list numbers)
-* - Splits into max 250-char chunks at sentence/word boundaries
+* - Splits into max 90-char chunks at sentence/word boundaries
+* - Uses ONE global Audio element unlocked on first user tap with silent data URI
 * - On button click: synchronously sets audio.src = '/api/tts?text=...' and calls audio.play() immediately
-*   inside click handler (NO await/fetch/blob)
-* - Plays next chunk on audio.onended
-* - On audio.onerror, retries once on the same voice endpoint, then immediately stops, clears loading, and shows "تعذر تشغيل الصوت"
-* - Stop button pauses audio, clears watchdog timeout, and resets loading state immediately
+*   inside click handler (NO fetch/blob/await before play)
+* - Clears loading state immediately on play() promise resolve or 'playing' event, with a 6s watchdog timeout
+* - Handles audio.onended for next chunk, audio.onerror to clear loading and stop immediately
 */
 var TTS_ERROR_MESSAGE = "تعذر تشغيل الصوت";
-var MAX_CHUNK_CHARS = 250;
-var WATCHDOG_TIMEOUT_MS = 45e3;
+var MAX_CHUNK_CHARS = 90;
+var WATCHDOG_TIMEOUT_MS = 6e3;
 var SILENT_DATA_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 var globalAudio = null;
 var activeOwnerKey = null;
@@ -21249,9 +21247,10 @@ function clearWatchdog() {
 		watchdogTimeoutId = null;
 	}
 }
-function startWatchdog(onToast) {
+function startWatchdog(sessionId, onToast) {
 	clearWatchdog();
 	watchdogTimeoutId = setTimeout(() => {
+		if (sessionId !== playbackSessionId) return;
 		stopAudio();
 		onToast?.(TTS_ERROR_MESSAGE);
 	}, WATCHDOG_TIMEOUT_MS);
@@ -21310,7 +21309,7 @@ function buildSpokenText(parts) {
 	return cleanTextForTts(parts.map((part) => part ? cleanTextForTts(part) : "").filter(Boolean).join(". "));
 }
 /**
-* Splits text into chunks of max 55 characters each at word/punctuation boundaries.
+* Splits text into chunks of max 90 characters each at sentence/word boundaries.
 */
 function splitIntoChunks(text, maxLen = MAX_CHUNK_CHARS) {
 	const cleaned = cleanTextForTts(text);
@@ -21366,11 +21365,12 @@ var stopGlobalTts = stopAudio;
 /**
 * ONE shared playback function for all card types (ar-EG-ShakirNeural only).
 *
-* - Cleans text, splits into max 55-char chunks at word/punctuation boundaries
+* - Cleans text, splits into max 90-char chunks
 * - Synchronously sets audio.src = '/api/tts?text=' + encodeURIComponent(chunk)
-*   and calls audio.play() inside the click handler (no await/fetch/blob)
-* - Plays next chunk on audio.onended
-* - On error, retries once on the same endpoint, then clears loading and shows "تعذر تشغيل الصوت"
+*   and calls audio.play() inside click handler (no fetch/blob/await)
+* - Clears loading immediately when play() resolves or 'playing' fires
+* - 6-second watchdog timeout clears loading and shows 'تعذر تشغيل الصوت' if audio fails to start
+* - audio.onended advances to next chunk; audio.onerror clears loading and stops immediately
 */
 function playAudio(text, options) {
 	const onToast = options?.onToast;
@@ -21389,62 +21389,57 @@ function playAudio(text, options) {
 	isAudioUnlocked = true;
 	const sessionId = ++playbackSessionId;
 	const total = chunks.length;
-	function playChunk(index, hasRetried = false) {
+	function playChunk(index) {
 		if (sessionId !== playbackSessionId || !audio) return;
 		if (index >= chunks.length) {
 			stopAudio();
 			return;
 		}
 		const chunk = chunks[index];
-		const url = `/api/tts?text=${encodeURIComponent(chunk)}${hasRetried ? "&r=1" : ""}`;
+		const url = `/api/tts?text=${encodeURIComponent(chunk)}`;
 		emitState(ownerKey, true, false, index + 1, total);
-		startWatchdog(onToast);
+		startWatchdog(sessionId, onToast);
 		audio.onended = () => {
 			if (sessionId !== playbackSessionId) return;
-			playChunk(index + 1, false);
+			playChunk(index + 1);
 		};
 		audio.onplaying = () => {
 			if (sessionId !== playbackSessionId) return;
 			clearWatchdog();
 			emitState(ownerKey, false, true, index + 1, total);
 		};
-		audio.onwaiting = () => {
-			if (sessionId !== playbackSessionId) return;
-			emitState(ownerKey, true, false, index + 1, total);
-		};
 		audio.onerror = () => {
 			if (sessionId !== playbackSessionId) return;
-			if (!hasRetried) playChunk(index, true);
-			else {
-				stopAudio();
-				onToast?.(TTS_ERROR_MESSAGE);
-			}
+			stopAudio();
+			onToast?.(TTS_ERROR_MESSAGE);
 		};
 		audio.src = url;
 		try {
 			const playPromise = audio.play();
-			if (playPromise && typeof playPromise.catch === "function") playPromise.catch((err) => {
+			if (playPromise && typeof playPromise.then === "function") playPromise.then(() => {
+				if (sessionId !== playbackSessionId) return;
+				clearWatchdog();
+				emitState(ownerKey, false, true, index + 1, total);
+			}, (err) => {
 				if (sessionId !== playbackSessionId) return;
 				if (err?.name === "AbortError") return;
-				if (!hasRetried) playChunk(index, true);
-				else {
-					stopAudio();
-					onToast?.(TTS_ERROR_MESSAGE);
-				}
-			});
-		} catch {
-			if (sessionId !== playbackSessionId) return;
-			if (!hasRetried) playChunk(index, true);
-			else {
 				stopAudio();
 				onToast?.(TTS_ERROR_MESSAGE);
+			});
+			else {
+				clearWatchdog();
+				emitState(ownerKey, false, true, index + 1, total);
 			}
+		} catch {
+			if (sessionId !== playbackSessionId) return;
+			stopAudio();
+			onToast?.(TTS_ERROR_MESSAGE);
 		}
 	}
-	playChunk(0, false);
+	playChunk(0);
 }
 /**
-* Proactive unlock helper for App lifecycle.
+* Unlock global Audio element on first user click/touch with silent data URI for iOS Safari.
 */
 function initGlobalTtsUnlock() {
 	if (typeof window === "undefined") return () => {};
