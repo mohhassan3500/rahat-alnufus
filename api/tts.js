@@ -2,39 +2,50 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 // Primary: Male Egyptian Neural voice
 const PRIMARY_VOICE = { name: 'ar-EG-ShakirNeural', locale: 'ar-EG', tag: 'edge-ar-EG-ShakirNeural' };
-// Fallback 1 & 2: Male Gulf Neural voices (NEVER female)
+// Male Edge Neural fallbacks only (no VoiceRSS, no gTTS, no StreamElements, no female voices)
 const FALLBACK_VOICES = [
   { name: 'ar-SA-HamedNeural', locale: 'ar-SA', tag: 'edge-ar-SA-HamedNeural' },
   { name: 'ar-AE-HamdanNeural', locale: 'ar-AE', tag: 'edge-ar-AE-HamdanNeural' },
 ];
 
-// Compact timeouts so worst-case primary attempt + male fallback finishes within client's 8s timeout
+// Compact timeouts so primary attempt + male fallback finishes within client's 8s timeout
 const PRIMARY_TIMEOUT_MS = 3800;
 const FALLBACK_TIMEOUT_MS = 5500;
-const HTTP_TIMEOUT_MS = 5000;
 const MAX_TEXT_LENGTH = 500;
 
 // In-memory circuit breaker when ShakirNeural drops connections upstream
 const SHAKIR_COOLDOWN_MS = 5 * 60_000;
 let shakirCooldownUntil = 0;
 
-// Small in-memory LRU-style cache (insertion order) for fast repeat playback
+// In-memory LRU-style cache (insertion order) for fast repeat playback
 const MAX_CACHE_ENTRIES = 200;
 const ttsCache = new Map();
 const inFlightRequests = new Map();
 
 function cleanArabicText(raw) {
   return String(raw || '')
-    // Strip Arabic tashkeel / diacritics / tatweel for clearer synthesis & fewer Edge drops
+    .replace(/ﷺ/g, 'صلى الله عليه وسلم')
+    .replace(/ﷻ/g, 'جل جلاله')
+    .replace(/\r\n?/g, '\n')
+    // Remove leading list markers like "1.", "2)", "1-", "١.", "١-"
+    .replace(/(?:^|\n)\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, '\n')
+    // Replace newlines with ". "
+    .replace(/\n+/g, '. ')
+    // Remove inline numbered list bullets after sentence punctuation like ". 1-" or ". 2."
+    .replace(/([.،؛:!?؟])\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, '$1 ')
+    // Strip emojis & pictographs
+    .replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, ' ')
+    // Strip Arabic tashkeel / diacritics / tatweel
     .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
-    // Strip HTML/SSML-sensitive chars and decorative quotes/symbols
-    .replace(/[<>]/g, ' ')
+    // Replace ampersand with Arabic "and"
     .replace(/&/g, ' و ')
-    .replace(/[«»""“”‘’•▪︎▸▹►…—–_~`^*#()[\]{}]/g, ' ')
+    // Strip brackets, quotes, bullets, and excessive symbols
+    .replace(/[()[\]{}<>«»""“”‘’'"•▪︎▸▹►…—–_~`^*#|\\/+=@]/g, ' ')
     // Normalize repeated punctuation & whitespace
     .replace(/\s*([.,،؛:!?؟])\s*/g, '$1 ')
-    .replace(/\.{2,}/g, '.')
+    .replace(/([.,،؛:!?؟])(?:\s*[.,،؛:!?؟])+/g, '$1 ')
     .replace(/\s+/g, ' ')
+    .replace(/^[.,،؛:\s]+|[.,،؛:\s]+$/g, '')
     .trim();
 }
 
@@ -62,130 +73,81 @@ function setCachedAudio(key, entry) {
 function getCachedAudio(key) {
   const hit = ttsCache.get(key);
   if (!hit) return null;
-  // Refresh recency
   ttsCache.delete(key);
   ttsCache.set(key, hit);
   return hit;
 }
 
-async function synthesizeWithEdgeVoice(text, voice, timeoutMs, maxAttempts = 2) {
-  let lastError = null;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const tts = new MsEdgeTTS();
-    let timer = null;
-    try {
-      await tts.setMetadata(
-        voice.name,
-        OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
-        { voiceLocale: voice.locale },
-      );
+async function synthesizeWithEdgeVoice(text, voice, timeoutMs) {
+  const tts = new MsEdgeTTS();
+  let timer = null;
+  try {
+    await tts.setMetadata(
+      voice.name,
+      OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+      { voiceLocale: voice.locale },
+    );
 
-      const audioBuffer = await new Promise((resolve, reject) => {
-        const chunks = [];
-        let settled = false;
+    const audioBuffer = await new Promise((resolve, reject) => {
+      const chunks = [];
+      let settled = false;
 
-        const finish = (err, result) => {
-          if (settled) return;
-          settled = true;
-          if (timer) {
-            clearTimeout(timer);
-            timer = null;
-          }
-          if (err) reject(err);
-          else resolve(result);
-        };
-
-        timer = setTimeout(() => {
-          finish(new Error(`${voice.name} timeout after ${timeoutMs}ms`));
-        }, timeoutMs);
-
-        let audioStream;
-        try {
-          ({ audioStream } = tts.toStream(text));
-        } catch (err) {
-          finish(err);
-          return;
+      const finish = (err, result) => {
+        if (settled) return;
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
         }
+        if (err) reject(err);
+        else resolve(result);
+      };
 
-        audioStream.on('data', (chunk) => {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        });
-        audioStream.on('end', () => {
-          finish(null, Buffer.concat(chunks));
-        });
-        audioStream.on('error', (err) => {
-          finish(err);
-        });
-      });
+      timer = setTimeout(() => {
+        finish(new Error(`${voice.name} timeout after ${timeoutMs}ms`));
+      }, timeoutMs);
 
-      if (isValidMp3(audioBuffer)) {
-        return audioBuffer;
-      }
-      lastError = new Error(`${voice.name} returned invalid MP3`);
-    } catch (err) {
-      lastError = err;
-    } finally {
-      if (timer) clearTimeout(timer);
+      let audioStream;
       try {
-        if (typeof tts.close === 'function') tts.close();
-      } catch {
-        // Ignore close errors
+        ({ audioStream } = tts.toStream(text));
+      } catch (err) {
+        finish(err);
+        return;
       }
+
+      audioStream.on('data', (chunk) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+      audioStream.on('end', () => {
+        finish(null, Buffer.concat(chunks));
+      });
+      audioStream.on('error', (err) => {
+        finish(err);
+      });
+    });
+
+    if (isValidMp3(audioBuffer)) {
+      return audioBuffer;
+    }
+    throw new Error(`${voice.name} returned invalid MP3`);
+  } finally {
+    if (timer) clearTimeout(timer);
+    try {
+      if (typeof tts.close === 'function') tts.close();
+    } catch {
+      // Ignore close errors
     }
   }
-  throw lastError || new Error(`${voice.name} synthesis failed`);
-}
-
-async function fetchWithTimeout(url, options = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// Optional male Saudi VoiceRSS fallback (Salim) — only if env key is configured.
-// NEVER uses ar-eg (Oda / female).
-async function synthesizeWithVoiceRssMale(text) {
-  const apiKey = process.env.VOICERSS_API_KEY || process.env.VITE_VOICERSS_API_KEY || '';
-  if (!apiKey) {
-    throw new Error('VoiceRSS API key not configured');
-  }
-
-  const params = new URLSearchParams({
-    key: apiKey,
-    hl: 'ar-sa',
-    v: 'Salim',
-    src: text,
-    c: 'MP3',
-    f: '24khz_16bit_mono',
-  });
-
-  const upstream = await fetchWithTimeout(`https://api.voicerss.org/?${params.toString()}`, {
-    method: 'GET',
-  });
-
-  if (!upstream.ok) {
-    throw new Error(`VoiceRSS HTTP ${upstream.status}`);
-  }
-
-  const buf = Buffer.from(await upstream.arrayBuffer());
-  if (!isValidMp3(buf)) {
-    throw new Error('VoiceRSS returned invalid MP3');
-  }
-  return buf;
 }
 
 async function synthesizeMaleArabic(text) {
   const now = Date.now();
   const shakirAvailable = now >= shakirCooldownUntil;
 
-  // 1. Primary: Male Egyptian Neural (ar-EG-ShakirNeural) — single fast attempt so fallback fits inside 8s
+  // 1. Primary: Male Egyptian Neural (ar-EG-ShakirNeural)
   if (shakirAvailable) {
     try {
-      const buffer = await synthesizeWithEdgeVoice(text, PRIMARY_VOICE, PRIMARY_TIMEOUT_MS, 1);
+      const buffer = await synthesizeWithEdgeVoice(text, PRIMARY_VOICE, PRIMARY_TIMEOUT_MS);
       shakirCooldownUntil = 0;
       return { buffer, engine: PRIMARY_VOICE.tag };
     } catch {
@@ -196,19 +158,19 @@ async function synthesizeMaleArabic(text) {
     }
   }
 
-  // 2. Fallbacks: Male Saudi & Emirati Neural voices (never female)
+  // 2. Fallbacks: Male Saudi & Emirati Edge Neural voices only
+  let lastError = null;
   for (const voice of FALLBACK_VOICES) {
     try {
-      const buffer = await synthesizeWithEdgeVoice(text, voice, FALLBACK_TIMEOUT_MS, 1);
+      const buffer = await synthesizeWithEdgeVoice(text, voice, FALLBACK_TIMEOUT_MS);
       return { buffer, engine: voice.tag };
-    } catch {
+    } catch (err) {
+      lastError = err;
       console.info(`TTS fallback: ${voice.name} unavailable, trying next male engine.`);
     }
   }
 
-  // 3. Last resort: Male Saudi VoiceRSS (Salim) only if env key is configured
-  const buffer = await synthesizeWithVoiceRssMale(text);
-  return { buffer, engine: 'voicerss-ar-sa-Salim' };
+  throw lastError || new Error('All male Edge TTS engines failed');
 }
 
 export default async function handler(req, res) {
@@ -241,7 +203,6 @@ export default async function handler(req, res) {
   const cacheKey = safeId ? `${safeId}:${cleaned}` : cleaned;
   const cacheHeader = 'public, max-age=31536000, s-maxage=31536000, immutable';
 
-  // Return cached MP3 immediately if present
   const cached = getCachedAudio(cacheKey);
   if (cached) {
     res.setHeader('Content-Type', 'audio/mpeg');
@@ -254,7 +215,6 @@ export default async function handler(req, res) {
     return;
   }
 
-  // Deduplicate concurrent identical synthesis requests
   let pending = inFlightRequests.get(cacheKey);
   if (!pending) {
     pending = synthesizeMaleArabic(cleaned)
@@ -278,7 +238,7 @@ export default async function handler(req, res) {
     if (safeId) res.setHeader('X-TTS-Id', safeId);
     res.status(200).send(buffer);
   } catch (err) {
-    console.warn('All male TTS engines failed:', err?.message || err);
+    console.warn('All male Edge TTS engines failed:', err?.message || err);
     res.status(502).json({ error: 'Failed to synthesize male Arabic audio' });
   }
 }

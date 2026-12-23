@@ -19,7 +19,7 @@ import {
 import { Category, CATEGORY_THEMES, MediaItem } from '../types/media';
 import { formatDuration } from '../lib/storage';
 import { buildAyahAudioUrl } from '../lib/quranAudio';
-import { playCardAudio, stopGlobalTts, subscribeTts } from '../lib/ttsPlayer';
+import { buildSpokenText, playCardAudio, stopGlobalTts, subscribeTts } from '../lib/ttsPlayer';
 import reflectionsList from '../data/reflections';
 import quranDuasJson from '../data/quranDuas.json';
 import hadithsJson from '../data/hadiths.json';
@@ -42,6 +42,7 @@ export interface WrittenSearchItem {
   action?: string;
   source?: string;
   audioCardId?: number;
+  explainAudioCardId?: number;
   surah_num?: number;
   ayah_num?: number;
 }
@@ -119,6 +120,7 @@ export function GlobalSearchResults({
         benefit: d.benefit,
         action: d.action,
         source: `${d.surah} (${d.ayah_num})`,
+        explainAudioCardId: 15000 + Number(d.id),
         surah_num: d.surah_num,
         ayah_num: d.ayah_num,
       });
@@ -349,11 +351,31 @@ export function GlobalSearchResults({
       if (quranAudioRef.current) {
         quranAudioRef.current.pause();
       }
-      const readText = `${item.title}. ${item.text}. ${item.benefit || ''}. ${item.action || ''}`;
+      const readText = buildSpokenText([item.title, item.text, item.benefit, item.action]);
       playCardAudio(`search:${item.audioCardId}`, item.audioCardId, readText, onToast);
       setActiveWrittenId(item.id);
       setIsWrittenPlaying(true);
     }
+  };
+
+  const handleToggleExplainAudio = (item: WrittenSearchItem) => {
+    if (!item.explainAudioCardId) return;
+    const explainKey = `explain:${item.id}`;
+    if (activeWrittenId === explainKey && isWrittenPlaying) {
+      stopGlobalTts();
+      setIsWrittenPlaying(false);
+      setActiveWrittenId(null);
+      return;
+    }
+    onBeforePlayAudio?.();
+    onSearchStop();
+    if (quranAudioRef.current) {
+      quranAudioRef.current.pause();
+    }
+    const readText = buildSpokenText([item.title, item.benefit, item.action]);
+    playCardAudio(`search:${item.explainAudioCardId}`, item.explainAudioCardId, readText, onToast);
+    setActiveWrittenId(explainKey);
+    setIsWrittenPlaying(true);
   };
 
   if (!trimmed) return null;
@@ -439,7 +461,31 @@ export function GlobalSearchResults({
                       ) : (
                         <>
                           <Play className="w-3.5 h-3.5" />
-                          <span>استماع</span>
+                          <span>{item.surah_num ? 'استمع للآية' : 'استماع'}</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  {item.explainAudioCardId && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleExplainAudio(item)}
+                      className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                        activeWrittenId === `explain:${item.id}` && isWrittenPlaying
+                          ? 'bg-[#9A4A08] text-white'
+                          : 'bg-[#FDF5E8] dark:bg-[#2C2014] text-[#9A4A08] dark:text-[#FDBA74] hover:bg-[#FAEAD1] dark:hover:bg-[#38291A]'
+                      }`}
+                    >
+                      {activeWrittenId === `explain:${item.id}` && isWrittenPlaying ? (
+                        <>
+                          <Pause className="w-3.5 h-3.5" />
+                          <span>إيقاف الشرح</span>
+                        </>
+                      ) : (
+                        <>
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>استمع للشرح</span>
                         </>
                       )}
                     </button>

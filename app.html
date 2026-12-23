@@ -484,6 +484,10 @@
     pointer-events: none;
   }
 
+  .collapse {
+    visibility: collapse;
+  }
+
   .visible {
     visibility: visible;
   }
@@ -21178,19 +21182,25 @@ function getReflectionAyahAudio(item) {
 }
 // src/lib/ttsPlayer.ts
 var TTS_ERROR_MESSAGE = "تعذر تشغيل الصوت";
-var AUDIO_CACHE_VERSION = "3";
+var AUDIO_CACHE_VERSION = "7";
 var TTS_FETCH_TIMEOUT_MS = 8e3;
 var FIRST_CHUNK_MAX_CHARS = 90;
 var MAX_CHUNK_CHARS = 450;
-var SESSION_CACHE_KEY = "raha_tts_cache_v3";
-var MAX_SESSION_CACHE_ENTRIES = 18;
+var SESSION_CACHE_KEY = "raha_tts_cache_v7";
+var LEGACY_SESSION_CACHE_KEYS = [
+	"raha_tts_cache_v1",
+	"raha_tts_cache_v2",
+	"raha_tts_cache_v3",
+	"raha_tts_cache_v4",
+	"raha_tts_cache_v5",
+	"raha_tts_cache_v6"
+];
+var MAX_SESSION_CACHE_ENTRIES = 24;
 var MAX_CONCURRENT_PRELOADS = 2;
 var SILENT_AUDIO_DATA_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 var audioCache = {};
-var staticBlobUrlCache = /* @__PURE__ */ new Map();
-var missingStaticIds = /* @__PURE__ */ new Set();
-var inFlightStaticPreloads = /* @__PURE__ */ new Map();
 var preloadQueue = [];
+var inFlightPreloadKeys = /* @__PURE__ */ new Set();
 var activePreloads = 0;
 var objectUrls = /* @__PURE__ */ new Set();
 var cachedAudio = null;
@@ -21226,8 +21236,20 @@ function subscribeTts(listener) {
 		stateListeners.delete(listener);
 	};
 }
+/**
+* Cleans Arabic narration text before speaking:
+* - Replaces newlines with ". "
+* - Removes list numbers ("1.", "2.", "1-", "١.", "١-")
+* - Removes emojis, brackets, diacritics, and excessive symbols
+*/
 function cleanTextForTts(raw) {
-	return raw.replace(/ﷺ/g, "صلى الله عليه وسلم").replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[<>]/g, " ").replace(/&/g, " و ").replace(/[«»""“”‘’•▪︎▸▹►…—–_~`^*#()[\]{}]/g, " ").replace(/\s*([.,،؛:!?؟])\s*/g, "$1 ").replace(/\.{2,}/g, ".").replace(/\s+/g, " ").trim();
+	return String(raw || "").replace(/ﷺ/g, "صلى الله عليه وسلم").replace(/ﷻ/g, "جل جلاله").replace(/\r\n?/g, "\n").replace(/(?:^|\n)\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, "\n").replace(/\n+/g, ". ").replace(/([.،؛:!?؟])\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, "$1 ").replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, " ").replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/&/g, " و ").replace(/[()[\]{}<>«»""“”‘’'"•▪︎▸▹►…—–_~`^*#|\\/+=@]/g, " ").replace(/\s*([.,،؛:!?؟])\s*/g, "$1 ").replace(/([.,،؛:!?؟])(?:\s*[.,،؛:!?؟])+/g, "$1 ").replace(/\s+/g, " ").replace(/^[.,،؛:\s]+|[.,،؛:\s]+$/g, "").trim();
+}
+/**
+* Builds canonical spoken narration string from ordered card fields.
+*/
+function buildSpokenText(parts) {
+	return cleanTextForTts(parts.map((part) => part ? cleanTextForTts(part) : "").filter(Boolean).join(". "));
 }
 function hashText(str) {
 	let h = 5381;
@@ -21291,7 +21313,7 @@ function splitLongSegment(segment, maxLen) {
 	return parts;
 }
 /**
-* Keeps the first chunk short (<= 90 chars) for fast time-to-first-audio on runtime /api/tts,
+* Keeps the first chunk short (<= 90 chars) for fast time-to-first-audio on /api/tts,
 * then packs remaining text into at most 2 more chunks (<= 450 chars each).
 */
 function splitIntoChunks(text) {
@@ -21328,8 +21350,17 @@ function splitIntoChunks(text) {
 		overflow
 	].filter(Boolean);
 }
+var legacyCachePurged = false;
+function purgeLegacySessionCaches() {
+	if (legacyCachePurged || typeof window === "undefined") return;
+	legacyCachePurged = true;
+	try {
+		for (const key of LEGACY_SESSION_CACHE_KEYS) window.sessionStorage.removeItem(key);
+	} catch {}
+}
 function readSessionCache() {
 	if (typeof window === "undefined") return {};
+	purgeLegacySessionCaches();
 	try {
 		const raw = window.sessionStorage.getItem(SESSION_CACHE_KEY);
 		if (!raw) return {};
@@ -21415,63 +21446,32 @@ async function fetchTtsChunkBlob(cacheId, text, signal) {
 	}
 	throw lastError || /* @__PURE__ */ new Error("TTS fetch failed");
 }
-function fetchStaticCardMp3(cardId) {
-	const cached = staticBlobUrlCache.get(cardId);
-	if (cached) return Promise.resolve(cached);
-	if (missingStaticIds.has(cardId)) return Promise.resolve(null);
-	const existing = inFlightStaticPreloads.get(cardId);
-	if (existing) return existing;
-	const staticUrl = `/audio/card-${cardId}.mp3?v=${AUDIO_CACHE_VERSION}`;
-	const p = fetch(staticUrl, { method: "GET" }).then(async (resp) => {
-		if (!resp.ok) {
-			missingStaticIds.add(cardId);
-			return null;
-		}
-		if ((resp.headers.get("content-type") || "").toLowerCase().includes("text/html")) {
-			missingStaticIds.add(cardId);
-			return null;
-		}
-		const blob = await resp.blob();
-		if (!blob || blob.size < 256) {
-			missingStaticIds.add(cardId);
-			return null;
-		}
-		const objUrl = URL.createObjectURL(blob);
-		objectUrls.add(objUrl);
-		staticBlobUrlCache.set(cardId, objUrl);
-		return objUrl;
-	}).catch(() => null).finally(() => {
-		inFlightStaticPreloads.delete(cardId);
-	});
-	inFlightStaticPreloads.set(cardId, p);
-	return p;
-}
 function pumpPreloadQueue() {
 	while (activePreloads < MAX_CONCURRENT_PRELOADS && preloadQueue.length > 0) {
 		const task = preloadQueue.shift();
 		if (!task) break;
+		const chunks = splitIntoChunks(task.text);
+		if (chunks.length === 0) continue;
+		const cacheKey = makeCacheKey(task.cardId, chunks.join(" "));
+		if (getCachedUrls(cacheKey) || inFlightPreloadKeys.has(cacheKey)) continue;
+		inFlightPreloadKeys.add(cacheKey);
 		activePreloads += 1;
 		(async () => {
 			try {
-				if (!await fetchStaticCardMp3(task.cardId) && task.warmTts && task.fallbackText) {
-					const chunks = splitIntoChunks(task.fallbackText);
-					if (chunks.length > 0) {
-						const cacheKey = makeCacheKey(task.cardId, chunks.join(" "));
-						if (!getCachedUrls(cacheKey)) {
-							const controller = new AbortController();
-							const blobs = await Promise.all(chunks.map((chunk, i) => fetchTtsChunkBlob(`${cacheKey}-c${i}`, chunk, controller.signal)));
-							audioCache[cacheKey] = blobs.map((b) => {
-								const u = URL.createObjectURL(b);
-								objectUrls.add(u);
-								return u;
-							});
-							try {
-								writeSessionCache(cacheKey, await Promise.all(blobs.map((b) => blobToDataUrl(b))));
-							} catch {}
-						}
-					}
-				}
+				const controller = new AbortController();
+				const blobs = await Promise.all(chunks.map((chunk, i) => fetchTtsChunkBlob(`${cacheKey}-c${i}`, chunk, controller.signal)));
+				const urls = blobs.map((b) => {
+					const u = URL.createObjectURL(b);
+					objectUrls.add(u);
+					return u;
+				});
+				audioCache[cacheKey] = urls;
+				try {
+					const dataUrls = await Promise.all(blobs.map((b) => blobToDataUrl(b)));
+					writeSessionCache(cacheKey, dataUrls);
+				} catch {}
 			} catch {} finally {
+				inFlightPreloadKeys.delete(cacheKey);
 				activePreloads -= 1;
 				pumpPreloadQueue();
 			}
@@ -21479,19 +21479,15 @@ function pumpPreloadQueue() {
 	}
 }
 /**
-* Prefetches `/audio/card-{cardId}.mp3` so tapping Listen starts instantaneously.
-* Pass `warmTts: true` only for high-priority single cards like «بطاقة اليوم».
+* Optionally warms `/api/tts` in the background for high-priority single cards (e.g. «بطاقة اليوم»).
+* Static `public/audio/*` files are intentionally never used so every section shares one consistent voice.
 */
 function preloadCardAudio(cardId, fallbackText, warmTts = false) {
-	if (typeof window === "undefined" || !Number.isFinite(cardId)) return;
-	if (staticBlobUrlCache.has(cardId)) return;
-	if (missingStaticIds.has(cardId) && (!warmTts || !fallbackText)) return;
-	if (inFlightStaticPreloads.has(cardId)) return;
+	if (!warmTts || typeof window === "undefined" || !Number.isFinite(cardId) || !fallbackText?.trim()) return;
 	if (preloadQueue.some((q) => q.cardId === cardId)) return;
 	preloadQueue.push({
 		cardId,
-		fallbackText,
-		warmTts
+		text: fallbackText
 	});
 	pumpPreloadQueue();
 }
@@ -21617,7 +21613,7 @@ function initGlobalTtsUnlock() {
 		unlockBound = false;
 	};
 }
-function playUrlsSequentially(sessionId, ownerKey, urls, onToast, onFallback) {
+function playUrlsSequentially(sessionId, ownerKey, urls, onToast) {
 	const audio = getGlobalTtsAudio();
 	if (!audio || sessionId !== playbackSessionId) return;
 	const total = urls.length;
@@ -21638,10 +21634,6 @@ function playUrlsSequentially(sessionId, ownerKey, urls, onToast, onFallback) {
 		};
 		onChunkErrorHandler = () => {
 			if (sessionId !== playbackSessionId) return;
-			if (index === 0 && onFallback) {
-				onFallback();
-				return;
-			}
 			stopGlobalTts();
 			onToast(TTS_ERROR_MESSAGE);
 		};
@@ -21655,18 +21647,10 @@ function playUrlsSequentially(sessionId, ownerKey, urls, onToast, onFallback) {
 				if (sessionId === playbackSessionId) emitState(ownerKey, false, true, index + 1, total);
 			}).catch(() => {
 				if (sessionId !== playbackSessionId) return;
-				if (index === 0 && onFallback) {
-					onFallback();
-					return;
-				}
 				stopGlobalTts();
 				onToast(TTS_ERROR_MESSAGE);
 			});
 		} catch {
-			if (index === 0 && onFallback) {
-				onFallback();
-				return;
-			}
 			stopGlobalTts();
 			onToast(TTS_ERROR_MESSAGE);
 		}
@@ -21758,37 +21742,18 @@ function playViaChunkedTts(sessionId, ownerKey, cardId, rawText, onToast) {
 		} catch {}
 	}).catch(() => {});
 }
-function playCardAudio(ownerKey, cardId, fallbackText, onToast) {
+/**
+* Single unified TTS playback entry point used across ALL sections.
+* Always plays through `/api/tts` (male Egyptian neural voice ar-EG-ShakirNeural)
+* with short first chunk, parallel prefetching, and memory + sessionStorage caching.
+*/
+function playCardAudio(ownerKey, cardId, rawText, onToast) {
 	audioUnlocked = true;
 	stopGlobalTts();
 	const sessionId = playbackSessionId;
 	const audio = getGlobalTtsAudio();
-	if (!audio) {
+	if (!audio || !rawText || !rawText.trim()) {
 		onToast(TTS_ERROR_MESSAGE);
-		return;
-	}
-	const tryTtsFallback = () => {
-		if (sessionId !== playbackSessionId) return;
-		if (fallbackText && fallbackText.trim()) playViaChunkedTts(sessionId, ownerKey, cardId, fallbackText, onToast);
-		else {
-			stopGlobalTts();
-			onToast(TTS_ERROR_MESSAGE);
-		}
-	};
-	const prefetchedStaticUrl = staticBlobUrlCache.get(cardId);
-	if (prefetchedStaticUrl) {
-		playUrlsSequentially(sessionId, ownerKey, [prefetchedStaticUrl], onToast, () => {
-			staticBlobUrlCache.delete(cardId);
-			missingStaticIds.add(cardId);
-			tryTtsFallback();
-		});
-		return;
-	}
-	if (!missingStaticIds.has(cardId)) {
-		playUrlsSequentially(sessionId, ownerKey, [`/audio/card-${cardId}.mp3?v=${AUDIO_CACHE_VERSION}`], onToast, () => {
-			missingStaticIds.add(cardId);
-			tryTtsFallback();
-		});
 		return;
 	}
 	try {
@@ -21803,7 +21768,7 @@ function playCardAudio(ownerKey, cardId, fallbackText, onToast) {
 		isUnlockingSilent = false;
 	}
 	emitState(ownerKey, true, false, 1, 1);
-	tryTtsFallback();
+	playViaChunkedTts(sessionId, ownerKey, cardId, rawText, onToast);
 }
 // src/data/reflections.ts
 var REFLECTION_CATEGORY_META = {
@@ -22656,7 +22621,8 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 			action: d.action,
 			source: `${d.surah} (${d.ayah_num})`,
 			surah_num: d.surah_num,
-			ayah_num: d.ayah_num
+			ayah_num: d.ayah_num,
+			audioCardId: 15e3 + Number(d.id)
 		});
 		for (const h of hadiths_default) list.push({
 			id: `hadith_${h.id}`,
@@ -22770,8 +22736,17 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 		return () => unsub();
 	}, []);
 	import_react.useEffect(() => {
-		if (!card || card.type === "quran_dua" || !card.audioCardId) return;
-		const fullReadText = `${card.title}. ${card.text}. ${card.benefit || ""}. ${card.action || ""}`;
+		if (!card || !card.audioCardId) return;
+		const fullReadText = card.type === "quran_dua" ? buildSpokenText([
+			card.title,
+			card.benefit,
+			card.action
+		]) : buildSpokenText([
+			card.title,
+			card.text,
+			card.benefit,
+			card.action
+		]);
 		preloadCardAudio(card.audioCardId, fullReadText, true);
 	}, [card]);
 	const toggleFavorite = () => {
@@ -22841,13 +22816,41 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 			}
 			if (isTtsPlaying) stopGlobalTts();
 			else {
-				const fullReadText = `${card.title}. ${card.text}. ${card.benefit || ""}. ${card.action || ""}`;
+				const fullReadText = buildSpokenText([
+					card.title,
+					card.text,
+					card.benefit,
+					card.action
+				]);
 				playCardAudio(`daily:${card.audioCardId}`, card.audioCardId, fullReadText, onToast);
 			}
 		}
 	}, [
 		card,
 		isPlayingQuran,
+		isTtsPlaying,
+		onBeforePlayAudio,
+		onToast
+	]);
+	const handleToggleExplainPlay = import_react.useCallback(() => {
+		if (!card || !card.audioCardId) return;
+		onBeforePlayAudio?.();
+		if (quranAudioRef.current) {
+			quranAudioRef.current.pause();
+			setIsPlayingQuran(false);
+		}
+		if (isTtsPlaying) {
+			stopGlobalTts();
+			return;
+		}
+		const explainText = buildSpokenText([
+			card.title,
+			card.benefit,
+			card.action
+		]);
+		playCardAudio(`daily:${card.audioCardId}`, card.audioCardId, explainText, onToast);
+	}, [
+		card,
 		isTtsPlaying,
 		onBeforePlayAudio,
 		onToast
@@ -22873,7 +22876,6 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 	}, []);
 	if (!card) return null;
 	const hasAudio = card.type === "quran_dua" && card.surah_num || !!card.audioCardId;
-	const isAudioActive = isPlayingQuran || isTtsPlaying;
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("section", {
 		"aria-label": "بطاقة اليوم المختارة",
 		className: "relative rounded-3xl border border-[#CFE7D6] dark:border-[#223E2D] bg-gradient-to-br from-[#F4FAF6] via-[#EEF7F2] to-[#E3F2E9] dark:from-[#132019] dark:via-[#16261E] dark:to-[#192E24] p-5 sm:p-6 shadow-xs overflow-hidden",
@@ -22955,8 +22957,14 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 						hasAudio && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 							type: "button",
 							onClick: handleTogglePlay,
-							className: `min-h-[42px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 shadow-2xs ${isAudioActive ? "bg-[#156C36] text-white border-[#156C36]" : "bg-white dark:bg-[#1A2E22] border-[#CFE7D6] dark:border-[#274833] text-[#156C36] dark:text-[#6EE79D] hover:bg-[#F2F9F4] dark:hover:bg-[#20392A]"}`,
-							children: isAudioActive ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Pause, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "إيقاف الصوت" })] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [card.type === "quran_dua" ? /* @__PURE__ */ import_jsx_runtime.jsx(Volume2, { className: "w-4 h-4" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: card.type === "quran_dua" ? "استمع للتلاوة" : "استمع للبطاقة" })] })
+							className: `min-h-[42px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 shadow-2xs ${isPlayingQuran || card.type !== "quran_dua" && isTtsPlaying ? "bg-[#156C36] text-white border-[#156C36]" : "bg-white dark:bg-[#1A2E22] border-[#CFE7D6] dark:border-[#274833] text-[#156C36] dark:text-[#6EE79D] hover:bg-[#F2F9F4] dark:hover:bg-[#20392A]"}`,
+							children: isPlayingQuran || card.type !== "quran_dua" && isTtsPlaying ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Pause, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "إيقاف الصوت" })] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [card.type === "quran_dua" ? /* @__PURE__ */ import_jsx_runtime.jsx(Volume2, { className: "w-4 h-4" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: card.type === "quran_dua" ? "استمع للآية" : "استمع للبطاقة" })] })
+						}),
+						card.type === "quran_dua" && card.audioCardId && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "button",
+							onClick: handleToggleExplainPlay,
+							className: `min-h-[42px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 shadow-2xs ${isTtsPlaying ? "bg-[#9A4A08] text-white border-[#9A4A08]" : "bg-[#FDF5E8] dark:bg-[#2C2014] border-[#ECCFA3] dark:border-[#593E22] text-[#9A4A08] dark:text-[#FDBA74] hover:bg-[#FAEAD1] dark:hover:bg-[#38291A]"}`,
+							children: isTtsPlaying ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Pause, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "إيقاف الشرح" })] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Volume2, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "استمع للشرح" })] })
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 							type: "button",
@@ -23677,8 +23685,18 @@ function HadithsSection({ onToast, onBeforeSpeak, stopSignal = 0 }) {
 								chunkTotal: reader.chunkTotal,
 								accent: "orange",
 								preloadCardId: item.id,
-								preloadText: `${item.title}. ${item.text}. ${item.benefit}. ${item.action}`,
-								onPlay: () => reader.togglePlay(item.id, `${item.title}. ${item.text}. ${item.benefit}. ${item.action}`),
+								preloadText: buildSpokenText([
+									item.title,
+									item.text,
+									item.benefit,
+									item.action
+								]),
+								onPlay: () => reader.togglePlay(item.id, buildSpokenText([
+									item.title,
+									item.text,
+									item.benefit,
+									item.action
+								])),
 								onStop: reader.stop
 							})]
 						})
@@ -23856,8 +23874,18 @@ function WisdomSection({ onToast, onBeforeSpeak, stopSignal = 0 }) {
 								chunkTotal: reader.chunkTotal,
 								accent: "purple",
 								preloadCardId: item.id,
-								preloadText: `${item.title}. ${item.text}. ${item.benefit}. ${item.action}`,
-								onPlay: () => reader.togglePlay(item.id, `${item.title}. ${item.text}. ${item.benefit}. ${item.action}`),
+								preloadText: buildSpokenText([
+									item.title,
+									item.text,
+									item.benefit,
+									item.action
+								]),
+								onPlay: () => reader.togglePlay(item.id, buildSpokenText([
+									item.title,
+									item.text,
+									item.benefit,
+									item.action
+								])),
 								onStop: reader.stop
 							})]
 						})
@@ -24011,8 +24039,18 @@ function ElegySection({ onToast, onBeforeSpeak, stopSignal = 0 }) {
 								chunkTotal: reader.chunkTotal,
 								accent: "purple",
 								preloadCardId: item.id,
-								preloadText: `${item.title}. ${item.text}. ${item.benefit}. ${item.action}`,
-								onPlay: () => reader.togglePlay(item.id, `${item.title}. ${item.text}. ${item.benefit}. ${item.action}`),
+								preloadText: buildSpokenText([
+									item.title,
+									item.text,
+									item.benefit,
+									item.action
+								]),
+								onPlay: () => reader.togglePlay(item.id, buildSpokenText([
+									item.title,
+									item.text,
+									item.benefit,
+									item.action
+								])),
 								onStop: reader.stop
 							})]
 						})
@@ -24114,8 +24152,18 @@ function TeachingsSection({ onToast, onBeforeSpeak, stopSignal = 0 }) {
 								chunkTotal: reader.chunkTotal,
 								accent: "indigo",
 								preloadCardId: item.id,
-								preloadText: `${item.title}. ${item.text}. ${item.benefit}. ${item.action}`,
-								onPlay: () => reader.togglePlay(item.id, `${item.title}. ${item.text}. ${item.benefit}. ${item.action}`),
+								preloadText: buildSpokenText([
+									item.title,
+									item.text,
+									item.benefit,
+									item.action
+								]),
+								onPlay: () => reader.togglePlay(item.id, buildSpokenText([
+									item.title,
+									item.text,
+									item.benefit,
+									item.action
+								])),
 								onStop: reader.stop
 							})]
 						})
@@ -24131,7 +24179,11 @@ function getQuranDuaExplainAudioId(id) {
 	return QURAN_DUA_EXPLAIN_ID_OFFSET + Number(id);
 }
 function getQuranDuaExplainText(item) {
-	return `${item.title}. ${item.benefit}. ${item.action}`;
+	return buildSpokenText([
+		item.title,
+		item.benefit,
+		item.action
+	]);
 }
 var QURAN_DUAS_ITEMS = [...quranDuas_default].sort((a, b) => a.surah_num - b.surah_num || a.ayah_num - b.ayah_num);
 var QURAN_DUAS_TOTAL_COUNT = QURAN_DUAS_ITEMS.length;
@@ -24485,8 +24537,10 @@ function QuranDuasView({ onBackHome, onToast, onBeforePlayAudio, stopAudioSignal
 										/* @__PURE__ */ import_jsx_runtime.jsx("button", {
 											type: "button",
 											onClick: () => void handleTogglePlay(item),
+											"aria-label": "استمع للآية بصوت ماهر المعيقلي",
+											title: "تلاوة الشيخ ماهر المعيقلي",
 											className: `min-h-[42px] px-4 rounded-xl border text-xs sm:text-sm font-semibold transition-colors inline-flex items-center gap-1.5 shrink-0 ${isPlayingThis ? "bg-[#0F665D] border-[#0F665D] text-white dark:bg-[#149082] dark:border-[#149082]" : "bg-[#EFF8F6] dark:bg-[#182E2B] border-[#BFE0D9] dark:border-[#284E47] text-[#0F665D] dark:text-[#5EEAD4] hover:bg-[#E1F3EF] dark:hover:bg-[#1F3A36]"}`,
-											children: isLoadingThis ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "w-4 h-4 animate-spin" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "جارٍ التحميل..." })] }) : isPlayingThis ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Pause, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "إيقاف مؤقت" })] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Volume2, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "استمع بصوت ماهر المعيقلي" })] })
+											children: isLoadingThis ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "w-4 h-4 animate-spin" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "جارٍ التحميل..." })] }) : isPlayingThis ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Pause, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "إيقاف مؤقت" })] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Volume2, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "استمع للآية" })] })
 										}),
 										isActive && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 											type: "button",
@@ -25568,6 +25622,7 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 			benefit: d.benefit,
 			action: d.action,
 			source: `${d.surah} (${d.ayah_num})`,
+			explainAudioCardId: 15e3 + Number(d.id),
 			surah_num: d.surah_num,
 			ayah_num: d.ayah_num
 		});
@@ -25746,11 +25801,37 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 		}
 		if (item.audioCardId) {
 			if (quranAudioRef.current) quranAudioRef.current.pause();
-			const readText = `${item.title}. ${item.text}. ${item.benefit || ""}. ${item.action || ""}`;
+			const readText = buildSpokenText([
+				item.title,
+				item.text,
+				item.benefit,
+				item.action
+			]);
 			playCardAudio(`search:${item.audioCardId}`, item.audioCardId, readText, onToast);
 			setActiveWrittenId(item.id);
 			setIsWrittenPlaying(true);
 		}
+	};
+	const handleToggleExplainAudio = (item) => {
+		if (!item.explainAudioCardId) return;
+		const explainKey = `explain:${item.id}`;
+		if (activeWrittenId === explainKey && isWrittenPlaying) {
+			stopGlobalTts();
+			setIsWrittenPlaying(false);
+			setActiveWrittenId(null);
+			return;
+		}
+		onBeforePlayAudio?.();
+		onSearchStop();
+		if (quranAudioRef.current) quranAudioRef.current.pause();
+		const readText = buildSpokenText([
+			item.title,
+			item.benefit,
+			item.action
+		]);
+		playCardAudio(`search:${item.explainAudioCardId}`, item.explainAudioCardId, readText, onToast);
+		setActiveWrittenId(explainKey);
+		setIsWrittenPlaying(true);
 	};
 	if (!trimmed) return null;
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -25814,7 +25895,13 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 								type: "button",
 								onClick: () => handleToggleWrittenAudio(item),
 								className: `min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${isPlayingThis ? "bg-[#156C36] text-white" : "bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700"}`,
-								children: isPlayingThis ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Pause, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "إيقاف" })] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "استماع" })] })
+								children: isPlayingThis ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Pause, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "إيقاف" })] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: item.surah_num ? "استمع للآية" : "استماع" })] })
+							}),
+							item.explainAudioCardId && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+								type: "button",
+								onClick: () => handleToggleExplainAudio(item),
+								className: `min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${activeWrittenId === `explain:${item.id}` && isWrittenPlaying ? "bg-[#9A4A08] text-white" : "bg-[#FDF5E8] dark:bg-[#2C2014] text-[#9A4A08] dark:text-[#FDBA74] hover:bg-[#FAEAD1] dark:hover:bg-[#38291A]"}`,
+								children: activeWrittenId === `explain:${item.id}` && isWrittenPlaying ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Pause, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "إيقاف الشرح" })] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Volume2, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "استمع للشرح" })] })
 							}),
 							/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 								type: "button",
@@ -26662,8 +26749,18 @@ function ReflectionsView({ onBackHome, onToast, onCountChange, onBeforePlayAudio
 											accent: "orange",
 											idleLabel: "استمع للشرح",
 											preloadCardId: getReflectionAudioId(item),
-											preloadText: `${item.title}. ${item.coreIdea}. ${item.simplification}. ${item.practicalStep}`,
-											onPlay: () => explanationReader.togglePlay(getReflectionAudioId(item), `${item.title}. ${item.coreIdea}. ${item.simplification}. ${item.practicalStep}`),
+											preloadText: buildSpokenText([
+												item.title,
+												item.coreIdea,
+												item.simplification,
+												item.practicalStep
+											]),
+											onPlay: () => explanationReader.togglePlay(getReflectionAudioId(item), buildSpokenText([
+												item.title,
+												item.coreIdea,
+												item.simplification,
+												item.practicalStep
+											])),
 											onStop: explanationReader.stop
 										}),
 										/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
@@ -27266,8 +27363,18 @@ function AdhkarView({ onBackHome, onToast, onBeforeSpeak, stopSignal = 0 }) {
 											chunkTotal: reader.chunkTotal,
 											accent: "orange",
 											preloadCardId: item.id,
-											preloadText: `${item.title}. ${item.text}. ${item.virtue}. ${item.action}`,
-											onPlay: () => reader.togglePlay(item.id, `${item.title}. ${item.text}. ${item.virtue}. ${item.action}`),
+											preloadText: buildSpokenText([
+												item.title,
+												item.text,
+												item.virtue,
+												item.action
+											]),
+											onPlay: () => reader.togglePlay(item.id, buildSpokenText([
+												item.title,
+												item.text,
+												item.virtue,
+												item.action
+											])),
 											onStop: reader.stop
 										}),
 										/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
@@ -27493,8 +27600,18 @@ function NamesView({ onBackHome, onToast, onBeforeSpeak, stopSignal = 0 }) {
 										chunkTotal: reader.chunkTotal,
 										accent: "orange",
 										preloadCardId: item.id,
-										preloadText: `${item.name}. ${item.meaning}. ${item.simplify}. ${item.action}`,
-										onPlay: () => reader.togglePlay(item.id, `${item.name}. ${item.meaning}. ${item.simplify}. ${item.action}`),
+										preloadText: buildSpokenText([
+											item.name,
+											item.meaning,
+											item.simplify,
+											item.action
+										]),
+										onPlay: () => reader.togglePlay(item.id, buildSpokenText([
+											item.name,
+											item.meaning,
+											item.simplify,
+											item.action
+										])),
 										onStop: reader.stop
 									}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 										type: "button",

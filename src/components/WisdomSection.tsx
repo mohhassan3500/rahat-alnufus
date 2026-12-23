@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import wisdomJson from '../data/wisdom.json';
 import { useNeuralReader } from '../hooks/useNeuralReader';
+import { buildSpokenText } from '../lib/ttsPlayer';
 import { NeuralReadButtons } from './NeuralReadButtons';
 
 export interface WisdomCardItem {
@@ -225,11 +226,11 @@ export function WisdomSection({
                     chunkTotal={reader.chunkTotal}
                     accent="purple"
                     preloadCardId={item.id}
-                    preloadText={`${item.title}. ${item.text}. ${item.benefit}. ${item.action}`}
+                    preloadText={buildSpokenText([item.title, item.text, item.benefit, item.action])}
                     onPlay={() =>
                       reader.togglePlay(
                         item.id,
-                        `${item.title}. ${item.text}. ${item.benefit}. ${item.action}`,
+                        buildSpokenText([item.title, item.text, item.benefit, item.action]),
                       )
                     }
                     onStop={reader.stop}

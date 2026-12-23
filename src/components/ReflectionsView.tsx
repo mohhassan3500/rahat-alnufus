@@ -32,6 +32,7 @@ import {
 import { formatDuration } from '../lib/storage';
 import { AyahAudioInfo, getReflectionAyahAudio } from '../lib/quranAudio';
 import { useNeuralReader } from '../hooks/useNeuralReader';
+import { buildSpokenText } from '../lib/ttsPlayer';
 import { NeuralReadButtons } from './NeuralReadButtons';
 
 function getReflectionAudioId(item: ReflectionItem): number {
@@ -776,11 +777,11 @@ export function ReflectionsView({
                       accent="orange"
                       idleLabel="استمع للشرح"
                       preloadCardId={getReflectionAudioId(item)}
-                      preloadText={`${item.title}. ${item.coreIdea}. ${item.simplification}. ${item.practicalStep}`}
+                      preloadText={buildSpokenText([item.title, item.coreIdea, item.simplification, item.practicalStep])}
                       onPlay={() =>
                         explanationReader.togglePlay(
                           getReflectionAudioId(item),
-                          `${item.title}. ${item.coreIdea}. ${item.simplification}. ${item.practicalStep}`,
+                          buildSpokenText([item.title, item.coreIdea, item.simplification, item.practicalStep]),
                         )
                       }
                       onStop={explanationReader.stop}

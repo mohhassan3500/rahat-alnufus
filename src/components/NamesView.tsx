@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import namesJson from '../data/names.json';
 import { useNeuralReader } from '../hooks/useNeuralReader';
+import { buildSpokenText } from '../lib/ttsPlayer';
 import { NeuralReadButtons } from './NeuralReadButtons';
 
 interface RawAllahNameItem {
@@ -228,11 +229,11 @@ export function NamesView({
                       chunkTotal={reader.chunkTotal}
                       accent="orange"
                       preloadCardId={item.id}
-                      preloadText={`${item.name}. ${item.meaning}. ${item.simplify}. ${item.action}`}
+                      preloadText={buildSpokenText([item.name, item.meaning, item.simplify, item.action])}
                       onPlay={() =>
                         reader.togglePlay(
                           item.id,
-                          `${item.name}. ${item.meaning}. ${item.simplify}. ${item.action}`,
+                          buildSpokenText([item.name, item.meaning, item.simplify, item.action]),
                         )
                       }
                       onStop={reader.stop}

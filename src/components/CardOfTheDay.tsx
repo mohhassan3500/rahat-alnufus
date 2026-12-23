@@ -12,7 +12,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { buildAyahAudioUrl } from '../lib/quranAudio';
-import { playCardAudio, preloadCardAudio, stopGlobalTts, subscribeTts } from '../lib/ttsPlayer';
+import { buildSpokenText, playCardAudio, preloadCardAudio, stopGlobalTts, subscribeTts } from '../lib/ttsPlayer';
 import reflectionsList from '../data/reflections';
 import quranDuasJson from '../data/quranDuas.json';
 import hadithsJson from '../data/hadiths.json';
@@ -97,6 +97,7 @@ export function CardOfTheDay({
         source: `${d.surah} (${d.ayah_num})`,
         surah_num: d.surah_num,
         ayah_num: d.ayah_num,
+        audioCardId: 15000 + Number(d.id),
       });
     }
 
@@ -245,8 +246,11 @@ export function CardOfTheDay({
 
   // Preload Card of the Day audio immediately so Listen starts instantaneously
   useEffect(() => {
-    if (!card || card.type === 'quran_dua' || !card.audioCardId) return;
-    const fullReadText = `${card.title}. ${card.text}. ${card.benefit || ''}. ${card.action || ''}`;
+    if (!card || !card.audioCardId) return;
+    const fullReadText =
+      card.type === 'quran_dua'
+        ? buildSpokenText([card.title, card.benefit, card.action])
+        : buildSpokenText([card.title, card.text, card.benefit, card.action]);
     preloadCardAudio(card.audioCardId, fullReadText, true);
   }, [card]);
 
@@ -336,11 +340,26 @@ export function CardOfTheDay({
       if (isTtsPlaying) {
         stopGlobalTts();
       } else {
-        const fullReadText = `${card.title}. ${card.text}. ${card.benefit || ''}. ${card.action || ''}`;
+        const fullReadText = buildSpokenText([card.title, card.text, card.benefit, card.action]);
         playCardAudio(`daily:${card.audioCardId}`, card.audioCardId, fullReadText, onToast);
       }
     }
   }, [card, isPlayingQuran, isTtsPlaying, onBeforePlayAudio, onToast]);
+
+  const handleToggleExplainPlay = useCallback(() => {
+    if (!card || !card.audioCardId) return;
+    onBeforePlayAudio?.();
+    if (quranAudioRef.current) {
+      quranAudioRef.current.pause();
+      setIsPlayingQuran(false);
+    }
+    if (isTtsPlaying) {
+      stopGlobalTts();
+      return;
+    }
+    const explainText = buildSpokenText([card.title, card.benefit, card.action]);
+    playCardAudio(`daily:${card.audioCardId}`, card.audioCardId, explainText, onToast);
+  }, [card, isTtsPlaying, onBeforePlayAudio, onToast]);
 
   useEffect(() => {
     return () => {
@@ -366,7 +385,6 @@ export function CardOfTheDay({
   if (!card) return null;
 
   const hasAudio = (card.type === 'quran_dua' && card.surah_num) || !!card.audioCardId;
-  const isAudioActive = isPlayingQuran || isTtsPlaying;
 
   return (
     <section
@@ -450,12 +468,12 @@ export function CardOfTheDay({
               type="button"
               onClick={handleTogglePlay}
               className={`min-h-[42px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 shadow-2xs ${
-                isAudioActive
+                isPlayingQuran || (card.type !== 'quran_dua' && isTtsPlaying)
                   ? 'bg-[#156C36] text-white border-[#156C36]'
                   : 'bg-white dark:bg-[#1A2E22] border-[#CFE7D6] dark:border-[#274833] text-[#156C36] dark:text-[#6EE79D] hover:bg-[#F2F9F4] dark:hover:bg-[#20392A]'
               }`}
             >
-              {isAudioActive ? (
+              {isPlayingQuran || (card.type !== 'quran_dua' && isTtsPlaying) ? (
                 <>
                   <Pause className="w-4 h-4" />
                   <span>إيقاف الصوت</span>
@@ -467,7 +485,31 @@ export function CardOfTheDay({
                   ) : (
                     <Play className="w-4 h-4" />
                   )}
-                  <span>{card.type === 'quran_dua' ? 'استمع للتلاوة' : 'استمع للبطاقة'}</span>
+                  <span>{card.type === 'quran_dua' ? 'استمع للآية' : 'استمع للبطاقة'}</span>
+                </>
+              )}
+            </button>
+          )}
+
+          {card.type === 'quran_dua' && card.audioCardId && (
+            <button
+              type="button"
+              onClick={handleToggleExplainPlay}
+              className={`min-h-[42px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 shadow-2xs ${
+                isTtsPlaying
+                  ? 'bg-[#9A4A08] text-white border-[#9A4A08]'
+                  : 'bg-[#FDF5E8] dark:bg-[#2C2014] border-[#ECCFA3] dark:border-[#593E22] text-[#9A4A08] dark:text-[#FDBA74] hover:bg-[#FAEAD1] dark:hover:bg-[#38291A]'
+              }`}
+            >
+              {isTtsPlaying ? (
+                <>
+                  <Pause className="w-4 h-4" />
+                  <span>إيقاف الشرح</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-4 h-4" />
+                  <span>استمع للشرح</span>
                 </>
               )}
             </button>

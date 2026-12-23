@@ -16,6 +16,7 @@ import quranDuasJson from '../data/quranDuas.json';
 import { buildAyahAudioUrl } from '../lib/quranAudio';
 import { formatDuration } from '../lib/storage';
 import { useNeuralReader } from '../hooks/useNeuralReader';
+import { buildSpokenText } from '../lib/ttsPlayer';
 import { NeuralReadButtons } from './NeuralReadButtons';
 
 const QURAN_DUA_EXPLAIN_ID_OFFSET = 15000;
@@ -25,7 +26,7 @@ function getQuranDuaExplainAudioId(id: number): number {
 }
 
 function getQuranDuaExplainText(item: QuranDuaItem): string {
-  return `${item.title}. ${item.benefit}. ${item.action}`;
+  return buildSpokenText([item.title, item.benefit, item.action]);
 }
 
 export interface QuranDuaItem {
@@ -460,6 +461,8 @@ export function QuranDuasView({
                     <button
                       type="button"
                       onClick={() => void handleTogglePlay(item)}
+                      aria-label="استمع للآية بصوت ماهر المعيقلي"
+                      title="تلاوة الشيخ ماهر المعيقلي"
                       className={`min-h-[42px] px-4 rounded-xl border text-xs sm:text-sm font-semibold transition-colors inline-flex items-center gap-1.5 shrink-0 ${
                         isPlayingThis
                           ? 'bg-[#0F665D] border-[#0F665D] text-white dark:bg-[#149082] dark:border-[#149082]'
@@ -479,7 +482,7 @@ export function QuranDuasView({
                       ) : (
                         <>
                           <Volume2 className="w-4 h-4" />
-                          <span>استمع بصوت ماهر المعيقلي</span>
+                          <span>استمع للآية</span>
                         </>
                       )}
                     </button>

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import adhkarJson from '../data/adhkar.json';
 import { useNeuralReader } from '../hooks/useNeuralReader';
+import { buildSpokenText } from '../lib/ttsPlayer';
 import { NeuralReadButtons } from './NeuralReadButtons';
 
 export interface DhikrJsonItem {
@@ -513,11 +514,11 @@ export function AdhkarView({
                       chunkTotal={reader.chunkTotal}
                       accent="orange"
                       preloadCardId={item.id}
-                      preloadText={`${item.title}. ${item.text}. ${item.virtue}. ${item.action}`}
+                      preloadText={buildSpokenText([item.title, item.text, item.virtue, item.action])}
                       onPlay={() =>
                         reader.togglePlay(
                           item.id,
-                          `${item.title}. ${item.text}. ${item.virtue}. ${item.action}`,
+                          buildSpokenText([item.title, item.text, item.virtue, item.action]),
                         )
                       }
                       onStop={reader.stop}
