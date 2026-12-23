@@ -2,15 +2,16 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 export const maxDuration = 10;
 
-// Strictly locked to Male Egyptian Neural voice
+// Strictly locked to Male Egyptian Neural voice (NO Google TTS, NO VoiceRSS, NO female/other fallbacks)
 const LOCKED_VOICE = {
   name: 'ar-EG-ShakirNeural',
   locale: 'ar-EG',
   tag: 'edge-ar-EG-ShakirNeural',
 };
 
-const MAX_TEXT_LENGTH = 90;
-const EDGE_TIMEOUT_MS = 5000;
+const MAX_TEXT_LENGTH = 60;
+const ATTEMPT_TIMEOUT_MS = 4200;
+const MAX_ATTEMPTS = 2; // Initial attempt + 1 retry
 
 // In-memory LRU-style cache for fast repeat playback
 const MAX_CACHE_ENTRIES = 500;
@@ -18,20 +19,19 @@ const ttsCache = new Map();
 const inFlightRequests = new Map();
 
 /**
- * Cleans Arabic text before TTS:
+ * Cleans Arabic text before synthesis:
  * - Replaces ﷺ with صلى الله عليه وسلم and ﷻ with جل جلاله
+ * - Replaces ۝ and replacement chars with ،
  * - Strips all Arabic tashkeel/diacritics (\u064B-\u065F, \u0670, \u0640, \u06D6-\u06ED)
- * - Removes brackets, emojis, pictographs, list numbers, English letters
- * - Replaces newlines with a single space
- * - Collapses whitespace
+ * - Removes emojis, brackets, asterisks, quotes, English letters, and list numbers
+ * - Replaces newlines with a single space and collapses multiple spaces
  */
 function cleanAndStripArabicText(raw) {
   return String(raw || '')
     .replace(/ﷺ/g, 'صلى الله عليه وسلم')
     .replace(/ﷻ/g, 'جل جلاله')
-    .replace(/\uFFFD/g, '، ')
-    .replace(/…/g, '، ')
-    // Strip Arabic diacritics / tashkeel & Quranic annotation signs
+    .replace(/[۝\uFFFD…]/g, '، ')
+    // Strip all Arabic tashkeel/diacritics & Quranic annotation signs
     .replace(/[\u064B-\u065F\u0670\u0640\u06D6-\u06ED]/g, '')
     // Remove list markers like "1.", "2-", "1)", "١.", "١-"
     .replace(/(?:^|\n)\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, ' ')
@@ -90,7 +90,7 @@ function getCachedAudio(key) {
   return hit;
 }
 
-async function synthesizeWithEdge(text, timeoutMs) {
+async function synthesizeWithEdgeOnce(text, timeoutMs) {
   const tts = new MsEdgeTTS();
   let timer = null;
   const safeText = escapeXml(text);
@@ -153,41 +153,20 @@ async function synthesizeWithEdge(text, timeoutMs) {
   }
 }
 
-async function synthesizeGoogleTTS(text) {
-  const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ar&q=${encodeURIComponent(text)}`;
-  const resp = await fetch(url, {
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-      Referer: 'https://translate.google.com/',
-    },
-  });
-  if (!resp.ok) {
-    throw new Error(`Google TTS failed with status ${resp.status}`);
+async function synthesizeShakir(text) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      const buffer = await synthesizeWithEdgeOnce(text, ATTEMPT_TIMEOUT_MS);
+      return { buffer, engine: LOCKED_VOICE.tag };
+    } catch (err) {
+      lastError = err;
+      if (attempt < MAX_ATTEMPTS) {
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    }
   }
-  const arrayBuf = await resp.arrayBuffer();
-  const buffer = Buffer.from(arrayBuf);
-  if (!isValidMp3(buffer)) {
-    throw new Error('Google TTS returned invalid MP3 buffer');
-  }
-  return buffer;
-}
-
-async function synthesizeAudio(text, forceFallback = false) {
-  if (forceFallback) {
-    const buffer = await synthesizeGoogleTTS(text);
-    return { buffer, engine: 'google-translate-ar' };
-  }
-
-  // 1. Try Edge TTS (ar-EG-ShakirNeural) with strict 5-second timeout
-  try {
-    const buffer = await synthesizeWithEdge(text, EDGE_TIMEOUT_MS);
-    return { buffer, engine: LOCKED_VOICE.tag };
-  } catch (_edgeErr) {
-    // 2. Immediately fallback to fast HTTP Google Translate TTS (tl=ar) so it never hangs
-    const buffer = await synthesizeGoogleTTS(text);
-    return { buffer, engine: 'google-translate-ar' };
-  }
+  throw lastError || new Error('ar-EG-ShakirNeural synthesis failed');
 }
 
 function sendAudioResponse(req, res, buffer, engine, isHit) {
@@ -197,10 +176,11 @@ function sendAudioResponse(req, res, buffer, engine, isHit) {
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Content-Type', 'audio/mpeg');
   res.setHeader('Cache-Control', cacheHeader);
+  res.setHeader('X-TTS-Voice', LOCKED_VOICE.name);
   res.setHeader('X-TTS-Engine', engine);
   res.setHeader('X-TTS-Cache', isHit ? 'HIT' : 'MISS');
 
-  // Handle Safari HTTP Range requests (crucial for native iOS Safari <audio src="...">)
+  // Support Safari HTTP Range requests cleanly
   const range = req.headers.range;
   if (range && range.startsWith('bytes=')) {
     const parts = range.replace(/bytes=/, '').split('-');
@@ -233,20 +213,19 @@ export default async function handler(req, res) {
 
   const rawQuery = req.query?.text;
   const rawText = Array.isArray(rawQuery) ? rawQuery[0] : rawQuery;
-  const forceFallback = req.query?.fallback === '1' || req.query?.fallback === 'true';
 
   if (typeof rawText !== 'string' || !rawText.trim()) {
     res.status(400).json({ error: 'Missing required text parameter' });
     return;
   }
 
-  const cleaned = cleanAndStripArabicText(rawText).slice(0, MAX_TEXT_LENGTH);
+  const cleaned = cleanAndStripArabicText(rawText).slice(0, MAX_TEXT_LENGTH).trim();
   if (!cleaned) {
     res.status(400).json({ error: 'Text contains no speakable content' });
     return;
   }
 
-  const cacheKey = `${forceFallback ? 'fallback' : LOCKED_VOICE.name}:${cleaned}`;
+  const cacheKey = `${LOCKED_VOICE.name}:${cleaned}`;
 
   const cached = getCachedAudio(cacheKey);
   if (cached) {
@@ -256,7 +235,7 @@ export default async function handler(req, res) {
 
   let pending = inFlightRequests.get(cacheKey);
   if (!pending) {
-    pending = synthesizeAudio(cleaned, forceFallback)
+    pending = synthesizeShakir(cleaned)
       .then((result) => {
         setCachedAudio(cacheKey, result);
         return result;
@@ -268,12 +247,16 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { buffer, engine } = await pending;
+    const hardTimeout = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('TTS hard timeout exceeded')), 9000),
+    );
+    const { buffer, engine } = await Promise.race([pending, hardTimeout]);
     sendAudioResponse(req, res, buffer, engine, false);
   } catch (_err) {
     res.setHeader('Cache-Control', 'no-store');
-    res.status(500).json({ error: 'TTS synthesis failed' });
+    res.status(500).json({ error: 'ar-EG-ShakirNeural synthesis failed' });
   }
 }
+
 
 

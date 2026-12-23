@@ -19,15 +19,15 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="app-version" content="2026.12.23.v14" />
+    <meta name="app-version" content="2026.12.23.v15" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
     <meta name="apple-mobile-web-app-title" content="راحة النفوس" />
-    <link rel="manifest" href="/manifest.json?v=14" />
-    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=14" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=14" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=14" />
+    <link rel="manifest" href="/manifest.json?v=15" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=15" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=15" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=15" />
     <script>
       try {
         if (localStorage.getItem('raha_theme_mode') === 'dark') {
@@ -35,8 +35,8 @@
         }
       } catch (e) {}
       try {
-        var APP_VERSION = '2026.12.23.v14';
-        var CURRENT_TTS_KEY = 'raha_tts_cache_v14';
+        var APP_VERSION = '2026.12.23.v15';
+        var CURRENT_TTS_KEY = 'raha_tts_cache_v15';
         var purgeOldAudioKeys = function (store) {
           if (!store) return;
           for (var i = store.length - 1; i >= 0; i--) {
@@ -21220,20 +21220,20 @@ function getReflectionAyahAudio(item) {
 // src/lib/ttsPlayer.ts
 /**
 * Single shared audio player for all card sections.
-* Plays Egyptian male neural voice (ar-EG-ShakirNeural) via /api/tts with instant fallback.
+* Plays ONLY Egyptian male neural voice (ar-EG-ShakirNeural) via /api/tts.
 *
 * Characteristics:
-* - Cleans Arabic text & strips tashkeel/diacritics/emojis/brackets
-* - Splits into max 90-char chunks at word/punctuation boundaries
-* - Synchronously sets audio.src = '/api/tts?text=...' and calls audio.play() immediately
-*   inside the user click handler (NO await/fetch/blob before play to preserve iOS user gesture)
-* - Chain chunks via audio.onended
-* - On audio.onerror, retries once with fallback=1, then immediately stops and clears loading
-* - Stop button immediately pauses audio, clears watchdog timeout, and resets state
+* - Cleans Arabic text identically to /api/tts (replaces ﷺ, ۝, strips tashkeel, emojis, brackets, asterisks, list numbers)
+* - Splits into max 55-char chunks at word/punctuation boundaries
+* - On button click: synchronously sets audio.src = '/api/tts?text=...' and calls audio.play() immediately
+*   inside click handler (NO await/fetch/blob)
+* - Plays next chunk on audio.onended
+* - On audio.onerror, retries once on the same voice endpoint, then immediately stops, clears loading, and shows "تعذر تشغيل الصوت"
+* - Stop button pauses audio, clears watchdog timeout, and resets loading state immediately
 */
 var TTS_ERROR_MESSAGE = "تعذر تشغيل الصوت";
-var MAX_CHUNK_CHARS = 90;
-var WATCHDOG_TIMEOUT_MS = 8e3;
+var MAX_CHUNK_CHARS = 55;
+var WATCHDOG_TIMEOUT_MS = 1e4;
 var SILENT_DATA_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 var globalAudio = null;
 var activeOwnerKey = null;
@@ -21292,24 +21292,16 @@ function getGlobalAudio() {
 	}
 	return globalAudio;
 }
-function unlockAudioSynchronously(audio) {
-	if (isAudioUnlocked) return;
-	try {
-		audio.src = SILENT_DATA_URI;
-		const promise = audio.play();
-		if (promise && typeof promise.catch === "function") promise.catch(() => {});
-		isAudioUnlocked = true;
-	} catch {}
-}
 /**
-* Cleans Arabic text and strips tashkeel/diacritics/emojis/brackets:
+* Cleans Arabic text identically to /api/tts before synthesis:
 * - Replaces `ﷺ` with `صلى الله عليه وسلم` and `ﷻ` with `جل جلاله`
+* - Replaces `۝` and replacement chars with `، `
 * - Strips all Arabic tashkeel/diacritics (\u064B-\u065F, \u0670, \u0640, \u06D6-\u06ED)
 * - Removes list numbers, emojis, brackets, asterisks, English letters
-* - Replaces newlines with a single space
+* - Replaces newlines with a single space and collapses whitespace
 */
 function cleanTextForTts(raw) {
-	return String(raw || "").replace(/ﷺ/g, "صلى الله عليه وسلم").replace(/ﷻ/g, "جل جلاله").replace(/\uFFFD/g, "، ").replace(/…/g, "، ").replace(/[\u064B-\u065F\u0670\u0640\u06D6-\u06ED]/g, "").replace(/(?:^|\n)\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, " ").replace(/\r?\n+/g, " ").replace(/([.،؛:!?؟])\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, "$1 ").replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, " ").replace(/[A-Za-z]+/g, " ").replace(/&/g, " و ").replace(/[()[\]{}<>«»""“”‘’'"•▪︎▸▹►—–_~`^*#|\\/+=@$%]/g, " ").replace(/\s*([.,،؛:!?؟])\s*/g, "$1 ").replace(/([.,،؛:!?؟])(?:\s*[.,،؛:!?؟])+/g, "$1 ").replace(/\s+/g, " ").replace(/^[.,،؛:\s]+|[.,،؛:\s]+$/g, "").trim();
+	return String(raw || "").replace(/ﷺ/g, "صلى الله عليه وسلم").replace(/ﷻ/g, "جل جلاله").replace(/[۝\uFFFD…]/g, "، ").replace(/[\u064B-\u065F\u0670\u0640\u06D6-\u06ED]/g, "").replace(/(?:^|\n)\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, " ").replace(/\r?\n+/g, " ").replace(/([.،؛:!?؟])\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, "$1 ").replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, " ").replace(/[A-Za-z]+/g, " ").replace(/&/g, " و ").replace(/[()[\]{}<>«»""“”‘’'"•▪︎▸▹►—–_~`^*#|\\/+=@$%]/g, " ").replace(/\s*([.,،؛:!?؟])\s*/g, "$1 ").replace(/([.,،؛:!?؟])(?:\s*[.,،؛:!?؟])+/g, "$1 ").replace(/\s+/g, " ").replace(/^[.,،؛:\s]+|[.,،؛:\s]+$/g, "").trim();
 }
 /**
 * Builds canonical spoken narration text from ordered card fields.
@@ -21318,7 +21310,7 @@ function buildSpokenText(parts) {
 	return cleanTextForTts(parts.map((part) => part ? cleanTextForTts(part) : "").filter(Boolean).join(". "));
 }
 /**
-* Splits text into chunks of max 90 characters each at word/punctuation boundaries.
+* Splits text into chunks of max 55 characters each at word/punctuation boundaries.
 */
 function splitIntoChunks(text, maxLen = MAX_CHUNK_CHARS) {
 	const cleaned = cleanTextForTts(text);
@@ -21372,16 +21364,13 @@ function stopAudio() {
 }
 var stopGlobalTts = stopAudio;
 /**
-* ONE shared playback function for all card types.
+* ONE shared playback function for all card types (ar-EG-ShakirNeural only).
 *
-* Characteristics:
-* - Cleans text, splits into max 90-char chunks at word boundaries
-* - Synchronously unlocks audio element inside user gesture for iOS Safari
-* - Synchronously sets audio.src = '/api/tts?text=...' and calls audio.play() immediately
-*   inside click handler (no await/fetch/blob)
-* - Chains next chunk in audio.onended
-* - On audio.onerror, retries once with fallback=1, then immediately stops and clears loading
-* - Watchdog clears loading after 8s max
+* - Cleans text, splits into max 55-char chunks at word/punctuation boundaries
+* - Synchronously sets audio.src = '/api/tts?text=' + encodeURIComponent(chunk)
+*   and calls audio.play() inside the click handler (no await/fetch/blob)
+* - Plays next chunk on audio.onended
+* - On error, retries once on the same endpoint, then clears loading and shows "تعذر تشغيل الصوت"
 */
 function playAudio(text, options) {
 	const onToast = options?.onToast;
@@ -21397,17 +21386,17 @@ function playAudio(text, options) {
 		onToast?.(TTS_ERROR_MESSAGE);
 		return;
 	}
-	unlockAudioSynchronously(audio);
+	isAudioUnlocked = true;
 	const sessionId = ++playbackSessionId;
 	const total = chunks.length;
-	function playChunk(index, isFallback = false) {
+	function playChunk(index, hasRetried = false) {
 		if (sessionId !== playbackSessionId || !audio) return;
 		if (index >= chunks.length) {
 			stopAudio();
 			return;
 		}
 		const chunk = chunks[index];
-		const url = `/api/tts?text=${encodeURIComponent(chunk)}${isFallback ? "&fallback=1" : ""}`;
+		const url = `/api/tts?text=${encodeURIComponent(chunk)}${hasRetried ? "&r=1" : ""}`;
 		emitState(ownerKey, true, false, index + 1, total);
 		startWatchdog(onToast);
 		audio.onended = () => {
@@ -21425,7 +21414,7 @@ function playAudio(text, options) {
 		};
 		audio.onerror = () => {
 			if (sessionId !== playbackSessionId) return;
-			if (!isFallback) playChunk(index, true);
+			if (!hasRetried) playChunk(index, true);
 			else {
 				stopAudio();
 				onToast?.(TTS_ERROR_MESSAGE);
@@ -21437,7 +21426,7 @@ function playAudio(text, options) {
 			if (playPromise && typeof playPromise.catch === "function") playPromise.catch((err) => {
 				if (sessionId !== playbackSessionId) return;
 				if (err?.name === "AbortError") return;
-				if (!isFallback) playChunk(index, true);
+				if (!hasRetried) playChunk(index, true);
 				else {
 					stopAudio();
 					onToast?.(TTS_ERROR_MESSAGE);
@@ -21445,7 +21434,7 @@ function playAudio(text, options) {
 			});
 		} catch {
 			if (sessionId !== playbackSessionId) return;
-			if (!isFallback) playChunk(index, true);
+			if (!hasRetried) playChunk(index, true);
 			else {
 				stopAudio();
 				onToast?.(TTS_ERROR_MESSAGE);
@@ -21462,10 +21451,14 @@ function initGlobalTtsUnlock() {
 	const unlockOnce = () => {
 		if (isAudioUnlocked) return;
 		const audio = getGlobalAudio();
-		if (audio) unlockAudioSynchronously(audio);
+		if (audio) try {
+			audio.src = SILENT_DATA_URI;
+			const p = audio.play();
+			if (p && typeof p.catch === "function") p.catch(() => {});
+			isAudioUnlocked = true;
+		} catch {}
 		window.removeEventListener("pointerdown", unlockOnce);
 		window.removeEventListener("touchstart", unlockOnce);
-		window.removeEventListener("click", unlockOnce);
 	};
 	window.addEventListener("pointerdown", unlockOnce, {
 		passive: true,
@@ -21475,14 +21468,9 @@ function initGlobalTtsUnlock() {
 		passive: true,
 		once: true
 	});
-	window.addEventListener("click", unlockOnce, {
-		passive: true,
-		once: true
-	});
 	return () => {
 		window.removeEventListener("pointerdown", unlockOnce);
 		window.removeEventListener("touchstart", unlockOnce);
-		window.removeEventListener("click", unlockOnce);
 	};
 }
 // src/data/reflections.ts
