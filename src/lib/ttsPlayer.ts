@@ -1,17 +1,18 @@
 const TTS_ERROR_MESSAGE = 'تعذر تشغيل الصوت';
-const AUDIO_CACHE_VERSION = '7';
+const AUDIO_CACHE_VERSION = '8';
 const TTS_FETCH_TIMEOUT_MS = 8000;
 const FIRST_CHUNK_MAX_CHARS = 90;
 const MAX_CHUNK_CHARS = 450;
 const MAX_CHUNKS = 3;
-const SESSION_CACHE_KEY = 'raha_tts_cache_v7';
-const LEGACY_SESSION_CACHE_KEYS = [
+const SESSION_CACHE_KEY = 'raha_tts_cache_v8';
+const LEGACY_AUDIO_CACHE_KEYS = [
   'raha_tts_cache_v1',
   'raha_tts_cache_v2',
   'raha_tts_cache_v3',
   'raha_tts_cache_v4',
   'raha_tts_cache_v5',
   'raha_tts_cache_v6',
+  'raha_tts_cache_v7',
 ];
 const MAX_SESSION_CACHE_ENTRIES = 24;
 const MAX_CONCURRENT_PRELOADS = 2;
@@ -272,12 +273,23 @@ let legacyCachePurged = false;
 function purgeLegacySessionCaches(): void {
   if (legacyCachePurged || typeof window === 'undefined') return;
   legacyCachePurged = true;
-  try {
-    for (const key of LEGACY_SESSION_CACHE_KEYS) {
-      window.sessionStorage.removeItem(key);
+  const stores: Array<Storage | undefined> = [window.sessionStorage, window.localStorage];
+  for (const store of stores) {
+    if (!store) continue;
+    try {
+      for (const key of LEGACY_AUDIO_CACHE_KEYS) {
+        store.removeItem(key);
+      }
+      for (let i = store.length - 1; i >= 0; i--) {
+        const key = store.key(i);
+        if (!key || key === SESSION_CACHE_KEY) continue;
+        if (/^(raha_tts_|audio_?cache|tts_?cache)/i.test(key)) {
+          store.removeItem(key);
+        }
+      }
+    } catch {
+      // Ignore storage errors
     }
-  } catch {
-    // Ignore storage errors
   }
 }
 

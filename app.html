@@ -19,15 +19,52 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="app-version" content="2026.12.23.v8" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
     <meta name="apple-mobile-web-app-title" content="راحة النفوس" />
-    <link rel="manifest" href="/manifest.json" />
-    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.json?v=8" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=8" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=8" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=8" />
     <script>
       try {
         if (localStorage.getItem('raha_theme_mode') === 'dark') {
           document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+      try {
+        var APP_VERSION = '2026.12.23.v8';
+        var CURRENT_TTS_KEY = 'raha_tts_cache_v8';
+        var purgeOldAudioKeys = function (store) {
+          if (!store) return;
+          for (var i = store.length - 1; i >= 0; i--) {
+            var k = store.key(i);
+            if (!k || k === CURRENT_TTS_KEY) continue;
+            if (/^(raha_tts_|audio_?cache|tts_?cache)/i.test(k)) {
+              store.removeItem(k);
+            }
+          }
+        };
+        purgeOldAudioKeys(window.localStorage);
+        purgeOldAudioKeys(window.sessionStorage);
+        if (window.localStorage.getItem('raha_app_version') !== APP_VERSION) {
+          window.localStorage.setItem('raha_app_version', APP_VERSION);
+          if ('caches' in window && window.caches && window.caches.keys) {
+            window.caches.keys().then(function (names) {
+              names.forEach(function (name) {
+                window.caches.delete(name);
+              });
+            }).catch(function () {});
+          }
+          if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              regs.forEach(function (reg) {
+                reg.unregister();
+              });
+            }).catch(function () {});
+          }
         }
       } catch (e) {}
     </script>
@@ -21182,18 +21219,19 @@ function getReflectionAyahAudio(item) {
 }
 // src/lib/ttsPlayer.ts
 var TTS_ERROR_MESSAGE = "تعذر تشغيل الصوت";
-var AUDIO_CACHE_VERSION = "7";
+var AUDIO_CACHE_VERSION = "8";
 var TTS_FETCH_TIMEOUT_MS = 8e3;
 var FIRST_CHUNK_MAX_CHARS = 90;
 var MAX_CHUNK_CHARS = 450;
-var SESSION_CACHE_KEY = "raha_tts_cache_v7";
-var LEGACY_SESSION_CACHE_KEYS = [
+var SESSION_CACHE_KEY = "raha_tts_cache_v8";
+var LEGACY_AUDIO_CACHE_KEYS = [
 	"raha_tts_cache_v1",
 	"raha_tts_cache_v2",
 	"raha_tts_cache_v3",
 	"raha_tts_cache_v4",
 	"raha_tts_cache_v5",
-	"raha_tts_cache_v6"
+	"raha_tts_cache_v6",
+	"raha_tts_cache_v7"
 ];
 var MAX_SESSION_CACHE_ENTRIES = 24;
 var MAX_CONCURRENT_PRELOADS = 2;
@@ -21354,9 +21392,18 @@ var legacyCachePurged = false;
 function purgeLegacySessionCaches() {
 	if (legacyCachePurged || typeof window === "undefined") return;
 	legacyCachePurged = true;
-	try {
-		for (const key of LEGACY_SESSION_CACHE_KEYS) window.sessionStorage.removeItem(key);
-	} catch {}
+	const stores = [window.sessionStorage, window.localStorage];
+	for (const store of stores) {
+		if (!store) continue;
+		try {
+			for (const key of LEGACY_AUDIO_CACHE_KEYS) store.removeItem(key);
+			for (let i = store.length - 1; i >= 0; i--) {
+				const key = store.key(i);
+				if (!key || key === SESSION_CACHE_KEY) continue;
+				if (/^(raha_tts_|audio_?cache|tts_?cache)/i.test(key)) store.removeItem(key);
+			}
+		} catch {}
+	}
 }
 function readSessionCache() {
 	if (typeof window === "undefined") return {};
