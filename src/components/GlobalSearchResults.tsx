@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef } from 'react';
+import { useMemo, useState, useRef, useEffect } from 'react';
 import {
   ArrowLeftRight,
   BookOpen,
@@ -19,7 +19,7 @@ import {
 import { Category, CATEGORY_THEMES, MediaItem } from '../types/media';
 import { formatDuration } from '../lib/storage';
 import { buildAyahAudioUrl } from '../lib/quranAudio';
-import { playCardAudio, stopGlobalTts } from '../lib/ttsPlayer';
+import { playCardAudio, stopGlobalTts, subscribeTts } from '../lib/ttsPlayer';
 import reflectionsList from '../data/reflections';
 import quranDuasJson from '../data/quranDuas.json';
 import hadithsJson from '../data/hadiths.json';
@@ -86,6 +86,20 @@ export function GlobalSearchResults({
   const [activeWrittenId, setActiveWrittenId] = useState<string | number | null>(null);
   const [isWrittenPlaying, setIsWrittenPlaying] = useState(false);
   const quranAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeTts((s) => {
+      if (s.ownerKey?.startsWith('search:')) {
+        setIsWrittenPlaying(s.isPlaying || s.isLoading);
+      } else if (!s.ownerKey && (!quranAudioRef.current || quranAudioRef.current.paused)) {
+        setIsWrittenPlaying(false);
+        setActiveWrittenId(null);
+      }
+    });
+    return () => {
+      unsub();
+    };
+  }, []);
 
   // 1. Build written items database
   const allWrittenItems = useMemo<WrittenSearchItem[]>(() => {
@@ -183,18 +197,20 @@ export function GlobalSearchResults({
 
     // Names of Allah
     for (const n of namesJson as any[]) {
+      const displayName = n.name ?? n.title ?? '';
       list.push({
         id: `n_${n.id}`,
         sectionId: 'allah_names',
         sectionName: 'أسماء الله الحسنى',
         badgeBg: 'bg-[#FAF6F0] dark:bg-[#2A231A]',
         badgeText: 'text-[#8A6530] dark:text-[#E5C185]',
-        title: `الله ${n.name}`,
+        title: displayName,
         text: n.meaning,
         categoryLabel: 'أسماء الله الحسنى',
-        benefit: n.contemplation,
-        action: n.practicalStep,
-        source: n.quranMention,
+        benefit: n.simplify,
+        action: n.action,
+        source: n.source,
+        audioCardId: n.id,
       });
     }
 

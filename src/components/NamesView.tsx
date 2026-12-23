@@ -10,6 +10,8 @@ import {
   X,
 } from 'lucide-react';
 import namesJson from '../data/names.json';
+import { useNeuralReader } from '../hooks/useNeuralReader';
+import { NeuralReadButtons } from './NeuralReadButtons';
 
 interface RawAllahNameItem {
   id: number;
@@ -44,9 +46,21 @@ export const NAMES_TOTAL_COUNT = NAMES_ITEMS.length;
 interface NamesViewProps {
   onBackHome: () => void;
   onToast: (message: string) => void;
+  onBeforeSpeak?: () => void;
+  stopSignal?: number;
 }
 
-export function NamesView({ onBackHome, onToast }: NamesViewProps) {
+export function NamesView({
+  onBackHome,
+  onToast,
+  onBeforeSpeak,
+  stopSignal = 0,
+}: NamesViewProps) {
+  const reader = useNeuralReader({
+    onToast,
+    onBeforePlay: onBeforeSpeak,
+    stopSignal,
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
@@ -199,33 +213,51 @@ export function NamesView({ onBackHome, onToast }: NamesViewProps) {
                   </div>
                 </div>
 
-                {/* Footer: Source & Copy */}
+                {/* Footer: Source, Listen (ShakirNeural), & Copy */}
                 <div className="mt-auto pt-3 border-t border-[#EFE6D8] dark:border-[#30281F] flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-xs text-[#8A7557] dark:text-[#C5B08F]">
                     <strong className="font-semibold">المصدر:</strong> {item.source}
                   </span>
 
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy(item)}
-                    className={`min-h-[38px] px-3.5 rounded-xl border text-xs font-semibold transition-colors flex items-center gap-1.5 shrink-0 ${
-                      isCopied
-                        ? 'bg-[#F3E5CE] dark:bg-[#352816] border-[#C59B5F] text-[#7D5722] dark:text-[#F0CB8A]'
-                        : 'bg-white dark:bg-[#221D17] border-[#E3D5C1] dark:border-[#3B3126] text-[#5D4C37] dark:text-[#D5C6B2] hover:bg-[#FAF6F0] dark:hover:bg-[#2B241C]'
-                    }`}
-                  >
-                    {isCopied ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>تم النسخ</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>نسخ</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <NeuralReadButtons
+                      isActive={reader.activeId === item.id}
+                      isLoading={reader.isLoading}
+                      isPlaying={reader.isPlaying}
+                      chunkIndex={reader.chunkIndex}
+                      chunkTotal={reader.chunkTotal}
+                      accent="orange"
+                      onPlay={() =>
+                        reader.togglePlay(
+                          item.id,
+                          `${item.name}. ${item.meaning}. ${item.simplify}. ${item.action}`,
+                        )
+                      }
+                      onStop={reader.stop}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy(item)}
+                      className={`min-h-[38px] px-3.5 rounded-xl border text-xs font-semibold transition-colors flex items-center gap-1.5 shrink-0 ${
+                        isCopied
+                          ? 'bg-[#F3E5CE] dark:bg-[#352816] border-[#C59B5F] text-[#7D5722] dark:text-[#F0CB8A]'
+                          : 'bg-white dark:bg-[#221D17] border-[#E3D5C1] dark:border-[#3B3126] text-[#5D4C37] dark:text-[#D5C6B2] hover:bg-[#FAF6F0] dark:hover:bg-[#2B241C]'
+                      }`}
+                    >
+                      {isCopied ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>تم النسخ</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>نسخ</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
               </article>
             );

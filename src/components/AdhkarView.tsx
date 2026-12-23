@@ -200,7 +200,13 @@ export function AdhkarView({ onBackHome, onToast }: AdhkarViewProps) {
       }
       if (nextCount === item.count) {
         onToast(`تم بحمد الله إتمام «${item.title}»`);
-        // Auto-mark daily done
+      }
+      return updated;
+    });
+
+    if (item.count > 1) {
+      const current = counters[item.id] || 0;
+      if (current + 1 === item.count) {
         setDailyDoneIds((prevDaily) => {
           if (!prevDaily.includes(item.id)) {
             const updatedDaily = [...prevDaily, item.id];
@@ -210,8 +216,7 @@ export function AdhkarView({ onBackHome, onToast }: AdhkarViewProps) {
           return prevDaily;
         });
       }
-      return updated;
-    });
+    }
   };
 
   const handleReset = (id: number) => {

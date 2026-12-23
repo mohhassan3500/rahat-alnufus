@@ -907,6 +907,14 @@ export default function App() {
             <NamesView
               onBackHome={() => setSelectedCategoryId(null)}
               onToast={showToast}
+              onBeforeSpeak={() => {
+                stopOpeningAyah();
+                if (searchAudioRef.current) {
+                  searchAudioRef.current.pause();
+                  setSearchPlaying(false);
+                }
+              }}
+              stopSignal={stopReflectionAudioSignal}
             />
           ) : isQuranDuasCategory(activeCategory) ? (
             <QuranDuasView

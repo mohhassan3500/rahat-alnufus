@@ -1,19 +1,42 @@
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
-const EDGE_VOICE = 'ar-EG-ShakirNeural';
-const EDGE_LOCALE = 'ar-EG';
-const EDGE_MAX_RETRIES = 3;
-const EDGE_TIMEOUT_MS = 15000;
+// Primary: Male Egyptian Neural voice
+const PRIMARY_VOICE = { name: 'ar-EG-ShakirNeural', locale: 'ar-EG', tag: 'edge-ar-EG-ShakirNeural' };
+// Fallback 1: Male Saudi Neural voice (NEVER female)
+const FALLBACK_VOICE = { name: 'ar-SA-HamedNeural', locale: 'ar-SA', tag: 'edge-ar-SA-HamedNeural' };
 
-const GOOGLE_TTS_BASE = 'https://translate.google.com/translate_tts';
-const VOICERSS_BASE = 'https://api.voicerss.org/';
-const VOICERSS_LANG = 'ar-eg';
+// Per-attempt timeouts kept compact so client's 8s timeout isn't stalled unnecessarily
+const PRIMARY_TIMEOUT_MS = 5000;
+const FALLBACK_TIMEOUT_MS = 6000;
+const HTTP_TIMEOUT_MS = 5000;
+const MAX_TEXT_LENGTH = 500;
 
-const MAX_TEXT_LENGTH = 240;
-const HTTP_TIMEOUT_MS = 8000;
+// In-memory circuit breaker when ShakirNeural fails twice consecutively
+const SHAKIR_COOLDOWN_MS = 90_000;
+let shakirCooldownUntil = 0;
+
+// Small in-memory LRU-style cache (insertion order) for fast repeat playback
+const MAX_CACHE_ENTRIES = 200;
+const ttsCache = new Map();
+const inFlightRequests = new Map();
+
+function cleanArabicText(raw) {
+  return String(raw || '')
+    // Strip Arabic tashkeel / diacritics / tatweel for clearer synthesis & fewer Edge drops
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    // Strip HTML/SSML-sensitive chars and decorative quotes/symbols
+    .replace(/[<>]/g, ' ')
+    .replace(/&/g, ' و ')
+    .replace(/[«»""“”‘’•▪︎▸▹►…—–_~`^*#()[\]{}]/g, ' ')
+    // Normalize repeated punctuation & whitespace
+    .replace(/\s*([.,،؛:!?؟])\s*/g, '$1 ')
+    .replace(/\.{2,}/g, '.')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function isValidMp3(buffer) {
-  if (!Buffer.isBuffer(buffer) || buffer.length < 128) return false;
+  if (!Buffer.isBuffer(buffer) || buffer.length < 64) return false;
   if (buffer.subarray(0, 6).toString('utf8') === 'ERROR:') return false;
   const hasId3 =
     buffer[0] === 0x49 && buffer[1] === 0x44 && buffer[2] === 0x33; // "ID3"
@@ -21,73 +44,93 @@ function isValidMp3(buffer) {
   return hasId3 || hasMpegSync;
 }
 
-async function synthesizeWithEdgeAttempt(text) {
-  const tts = new MsEdgeTTS();
-  let timer = null;
-
-  try {
-    await tts.setMetadata(
-      EDGE_VOICE,
-      OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
-      { voiceLocale: EDGE_LOCALE },
-    );
-
-    const audioBuffer = await new Promise((resolve, reject) => {
-      const chunks = [];
-      let settled = false;
-
-      const finish = (err, result) => {
-        if (settled) return;
-        settled = true;
-        if (timer) {
-          clearTimeout(timer);
-          timer = null;
-        }
-        if (err) reject(err);
-        else resolve(result);
-      };
-
-      timer = setTimeout(() => {
-        finish(new Error('Edge TTS synthesis timed out'));
-      }, EDGE_TIMEOUT_MS);
-
-      let audioStream;
-      try {
-        ({ audioStream } = tts.toStream(text));
-      } catch (err) {
-        finish(err);
-        return;
-      }
-
-      audioStream.on('data', (chunk) => {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      });
-      audioStream.on('end', () => {
-        finish(null, Buffer.concat(chunks));
-      });
-      audioStream.on('error', (err) => {
-        finish(err);
-      });
-    });
-
-    if (!isValidMp3(audioBuffer)) {
-      throw new Error('Edge TTS returned invalid or empty MP3');
-    }
-    return audioBuffer;
-  } finally {
-    if (timer) clearTimeout(timer);
-    try {
-      if (typeof tts.close === 'function') {
-        tts.close();
-      }
-    } catch {
-      // Ignore close errors
-    }
+function setCachedAudio(key, entry) {
+  if (ttsCache.has(key)) {
+    ttsCache.delete(key);
+  }
+  ttsCache.set(key, entry);
+  while (ttsCache.size > MAX_CACHE_ENTRIES) {
+    const oldestKey = ttsCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    ttsCache.delete(oldestKey);
   }
 }
 
-async function synthesizeWithEdge(text) {
-  return await synthesizeWithEdgeAttempt(text);
+function getCachedAudio(key) {
+  const hit = ttsCache.get(key);
+  if (!hit) return null;
+  // Refresh recency
+  ttsCache.delete(key);
+  ttsCache.set(key, hit);
+  return hit;
+}
+
+async function synthesizeWithEdgeVoice(text, voice, timeoutMs, maxAttempts = 2) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const tts = new MsEdgeTTS();
+    let timer = null;
+    try {
+      await tts.setMetadata(
+        voice.name,
+        OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+        { voiceLocale: voice.locale },
+      );
+
+      const audioBuffer = await new Promise((resolve, reject) => {
+        const chunks = [];
+        let settled = false;
+
+        const finish = (err, result) => {
+          if (settled) return;
+          settled = true;
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          if (err) reject(err);
+          else resolve(result);
+        };
+
+        timer = setTimeout(() => {
+          finish(new Error(`${voice.name} timeout after ${timeoutMs}ms`));
+        }, timeoutMs);
+
+        let audioStream;
+        try {
+          ({ audioStream } = tts.toStream(text));
+        } catch (err) {
+          finish(err);
+          return;
+        }
+
+        audioStream.on('data', (chunk) => {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        });
+        audioStream.on('end', () => {
+          finish(null, Buffer.concat(chunks));
+        });
+        audioStream.on('error', (err) => {
+          finish(err);
+        });
+      });
+
+      if (isValidMp3(audioBuffer)) {
+        return audioBuffer;
+      }
+      lastError = new Error(`${voice.name} returned invalid MP3`);
+    } catch (err) {
+      lastError = err;
+    } finally {
+      if (timer) clearTimeout(timer);
+      try {
+        if (typeof tts.close === 'function') tts.close();
+      } catch {
+        // Ignore close errors
+      }
+    }
+  }
+  throw lastError || new Error(`${voice.name} synthesis failed`);
 }
 
 async function fetchWithTimeout(url, options = {}) {
@@ -100,60 +143,68 @@ async function fetchWithTimeout(url, options = {}) {
   }
 }
 
-async function synthesizeWithGoogle(text) {
-  const url = `${GOOGLE_TTS_BASE}?ie=UTF-8&client=tw-ob&tl=ar&q=${encodeURIComponent(text)}`;
-  const upstream = await fetchWithTimeout(url, {
-    method: 'GET',
-    headers: {
-      'User-Agent': 'Mozilla/5.0',
-      Referer: 'https://translate.google.com/',
-    },
+// Optional male Saudi VoiceRSS fallback (Salim) — only if env key is configured.
+// NEVER uses ar-eg (Oda / female).
+async function synthesizeWithVoiceRssMale(text) {
+  const apiKey = process.env.VOICERSS_API_KEY || process.env.VITE_VOICERSS_API_KEY || '';
+  if (!apiKey) {
+    throw new Error('VoiceRSS API key not configured');
+  }
+
+  const params = new URLSearchParams({
+    key: apiKey,
+    hl: 'ar-sa',
+    v: 'Salim',
+    src: text,
+    c: 'MP3',
+    f: '24khz_16bit_mono',
   });
 
-  if (!upstream.ok) {
-    throw new Error(`Google TTS HTTP ${upstream.status}`);
-  }
-
-  const audioBuffer = Buffer.from(await upstream.arrayBuffer());
-  if (!isValidMp3(audioBuffer)) {
-    throw new Error('Google TTS returned invalid MP3');
-  }
-  return audioBuffer;
-}
-
-async function synthesizeWithVoiceRssEgyptian(text) {
-  const apiKey = (
-    process.env.VOICERSS_API_KEY ||
-    process.env.VITE_VOICERSS_API_KEY ||
-    ''
-  ).trim();
-  if (!apiKey) {
-    throw new Error('VoiceRSS API key is not configured');
-  }
-
-  const url =
-    `${VOICERSS_BASE}?key=${encodeURIComponent(apiKey)}` +
-    `&hl=${VOICERSS_LANG}&c=MP3&f=16khz_16bit_mono&src=${encodeURIComponent(text)}`;
-
-  const upstream = await fetchWithTimeout(url, {
+  const upstream = await fetchWithTimeout(`https://api.voicerss.org/?${params.toString()}`, {
     method: 'GET',
-    headers: { 'User-Agent': 'Mozilla/5.0' },
   });
 
   if (!upstream.ok) {
     throw new Error(`VoiceRSS HTTP ${upstream.status}`);
   }
 
-  const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
-  if (contentType.includes('text/') || contentType.includes('json')) {
-    throw new Error('VoiceRSS returned non-audio response');
-  }
-
-  const audioBuffer = Buffer.from(await upstream.arrayBuffer());
-  if (!isValidMp3(audioBuffer)) {
+  const buf = Buffer.from(await upstream.arrayBuffer());
+  if (!isValidMp3(buf)) {
     throw new Error('VoiceRSS returned invalid MP3');
   }
-  return audioBuffer;
+  return buf;
+}
+
+async function synthesizeMaleArabic(text) {
+  const now = Date.now();
+  const shakirAvailable = now >= shakirCooldownUntil;
+
+  // 1. Primary: Male Egyptian Neural (ar-EG-ShakirNeural) with 1 retry
+  if (shakirAvailable) {
+    try {
+      const buffer = await synthesizeWithEdgeVoice(text, PRIMARY_VOICE, PRIMARY_TIMEOUT_MS, 2);
+      shakirCooldownUntil = 0;
+      return { buffer, engine: PRIMARY_VOICE.tag };
+    } catch (err) {
+      shakirCooldownUntil = Date.now() + SHAKIR_COOLDOWN_MS;
+      console.warn(
+        'ShakirNeural failed after retry, falling back to male ar-SA-HamedNeural:',
+        err?.message || err,
+      );
+    }
+  }
+
+  // 2. Fallback 1: Male Saudi Neural (ar-SA-HamedNeural) with 1 retry
+  try {
+    const buffer = await synthesizeWithEdgeVoice(text, FALLBACK_VOICE, FALLBACK_TIMEOUT_MS, 2);
+    return { buffer, engine: FALLBACK_VOICE.tag };
+  } catch (err) {
+    console.warn('HamedNeural failed:', err?.message || err);
+  }
+
+  // 3. Fallback 2: Male Saudi VoiceRSS (Salim) only if key is configured
+  const buffer = await synthesizeWithVoiceRssMale(text);
+  return { buffer, engine: 'voicerss-ar-sa-Salim' };
 }
 
 export default async function handler(req, res) {
@@ -170,44 +221,48 @@ export default async function handler(req, res) {
     return;
   }
 
-  const safeText = rawText.trim().slice(0, MAX_TEXT_LENGTH);
-
-  let audioBuffer = null;
-  let engine = '';
-
-  try {
-    audioBuffer = await synthesizeWithGoogle(safeText);
-    engine = 'google-ar';
-  } catch (googleErr) {
-    console.warn('Google TTS failed, trying Edge TTS:', googleErr?.message || googleErr);
-  }
-
-  if (!audioBuffer) {
-    try {
-      audioBuffer = await synthesizeWithEdge(safeText);
-      engine = 'edge-ar-EG-ShakirNeural';
-    } catch (edgeErr) {
-      console.warn('Edge TTS failed, trying VoiceRSS ar-eg:', edgeErr?.message || edgeErr);
-    }
-  }
-
-  if (!audioBuffer) {
-    try {
-      audioBuffer = await synthesizeWithVoiceRssEgyptian(safeText);
-      engine = 'voicerss-ar-eg';
-    } catch (voiceRssErr) {
-      console.warn('VoiceRSS ar-eg fallback unavailable/failed:', voiceRssErr?.message || voiceRssErr);
-    }
-  }
-
-  if (!audioBuffer) {
-    res.status(500).json({ error: 'Failed to synthesize Arabic audio' });
+  const cleaned = cleanArabicText(rawText).slice(0, MAX_TEXT_LENGTH);
+  if (!cleaned) {
+    res.status(400).json({ error: 'Text contains no speakable content' });
     return;
   }
 
-  res.setHeader('Content-Type', 'audio/mpeg');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.setHeader('Content-Length', String(audioBuffer.length));
-  res.setHeader('X-TTS-Engine', engine);
-  res.status(200).send(audioBuffer);
+  // Return cached MP3 immediately if present
+  const cached = getCachedAudio(cleaned);
+  if (cached) {
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Content-Length', String(cached.buffer.length));
+    res.setHeader('X-TTS-Engine', cached.engine);
+    res.setHeader('X-TTS-Cache', 'HIT');
+    res.status(200).send(cached.buffer);
+    return;
+  }
+
+  // Deduplicate concurrent identical synthesis requests
+  let pending = inFlightRequests.get(cleaned);
+  if (!pending) {
+    pending = synthesizeMaleArabic(cleaned)
+      .then((result) => {
+        setCachedAudio(cleaned, result);
+        return result;
+      })
+      .finally(() => {
+        inFlightRequests.delete(cleaned);
+      });
+    inFlightRequests.set(cleaned, pending);
+  }
+
+  try {
+    const { buffer, engine } = await pending;
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('X-TTS-Engine', engine);
+    res.setHeader('X-TTS-Cache', 'MISS');
+    res.status(200).send(buffer);
+  } catch (err) {
+    console.warn('All male TTS engines failed:', err?.message || err);
+    res.status(502).json({ error: 'Failed to synthesize male Arabic audio' });
+  }
 }

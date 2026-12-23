@@ -192,6 +192,7 @@ export function CardOfTheDay({
 
     // 7. Names of Allah
     for (const n of namesJson as any[]) {
+      const displayName = n.name ?? n.title ?? '';
       list.push({
         id: `name_${n.id}`,
         type: 'name',
@@ -199,11 +200,12 @@ export function CardOfTheDay({
         categoryLabel: 'اسم من أسماء الله الحسنى',
         badgeBg: 'bg-[#FAF6F0] dark:bg-[#2A231A]',
         badgeText: 'text-[#8A6530] dark:text-[#E5C185]',
-        title: `الله ${n.name}`,
+        title: displayName,
         text: n.meaning,
-        benefit: n.contemplation,
-        action: n.practicalStep,
-        source: n.quranMention,
+        benefit: n.simplify,
+        action: n.action,
+        source: n.source,
+        audioCardId: n.id,
       });
     }
 
@@ -233,7 +235,9 @@ export function CardOfTheDay({
 
   useEffect(() => {
     const unsub = subscribeTts((s) => {
-      setIsTtsPlaying(s.isPlaying || s.isLoading);
+      setIsTtsPlaying(
+        Boolean(s.ownerKey?.startsWith('daily:') && (s.isPlaying || s.isLoading)),
+      );
     });
     return () => unsub();
   }, []);
