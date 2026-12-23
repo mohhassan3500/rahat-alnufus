@@ -1,20 +1,12 @@
-import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
+export const maxDuration = 60;
 
-export const maxDuration = 10;
+// Strictly locked to Male Egyptian Neural voice via Nutq.online
+const LOCKED_VOICE = 'ar-EG-ShakirNeural';
+const NUTQ_API_URL = 'https://nutq.online/api/generate';
+const MAX_TEXT_LENGTH = 500;
+const FETCH_TIMEOUT_MS = 55000;
 
-// Strictly locked to Male Egyptian Neural voice (NO Google TTS, NO VoiceRSS, NO female/other fallbacks)
-const LOCKED_VOICE = {
-  name: 'ar-EG-ShakirNeural',
-  locale: 'ar-EG',
-  tag: 'edge-ar-EG-ShakirNeural',
-};
-
-const MAX_TEXT_LENGTH = 60;
-const SINGLE_ATTEMPT_MAX_MS = 6000;
-const TOTAL_SYNTHESIS_BUDGET_MS = 9200;
-const MAX_ATTEMPTS = 4;
-
-// In-memory LRU-style cache for fast repeat playback
+// In-memory LRU-style cache for fast repeat playback and minimal upstream requests
 const MAX_CACHE_ENTRIES = 500;
 const ttsCache = new Map();
 const inFlightRequests = new Map();
@@ -56,15 +48,6 @@ function cleanAndStripArabicText(raw) {
     .trim();
 }
 
-function escapeXml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
 function isValidMp3(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 64) return false;
   if (buffer.subarray(0, 6).toString('utf8') === 'ERROR:') return false;
@@ -91,86 +74,42 @@ function getCachedAudio(key) {
   return hit;
 }
 
-async function synthesizeWithEdgeOnce(text, timeoutMs) {
-  const tts = new MsEdgeTTS();
-  let timer = null;
-  const safeText = escapeXml(text);
+async function synthesizeViaNutq(text) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
   try {
-    await tts.setMetadata(
-      LOCKED_VOICE.name,
-      OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
-      { voiceLocale: LOCKED_VOICE.locale },
-    );
-
-    const audioBuffer = await new Promise((resolve, reject) => {
-      const chunks = [];
-      let settled = false;
-
-      const finish = (err, result) => {
-        if (settled) return;
-        settled = true;
-        if (timer) {
-          clearTimeout(timer);
-          timer = null;
-        }
-        if (err) reject(err);
-        else resolve(result);
-      };
-
-      timer = setTimeout(() => {
-        finish(new Error(`${LOCKED_VOICE.name} timeout after ${timeoutMs}ms`));
-      }, timeoutMs);
-
-      let audioStream;
-      try {
-        ({ audioStream } = tts.toStream(safeText));
-      } catch (err) {
-        finish(err);
-        return;
-      }
-
-      audioStream.on('data', (chunk) => {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      });
-      audioStream.on('end', () => {
-        finish(null, Buffer.concat(chunks));
-      });
-      audioStream.on('error', (err) => {
-        finish(err);
-      });
+    const resp = await fetch(NUTQ_API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'audio/mpeg, */*',
+        Origin: 'https://nutq.online',
+        Referer: 'https://nutq.online/',
+      },
+      body: JSON.stringify({
+        text,
+        voice: LOCKED_VOICE,
+        speed: 0,
+        pitch: 0,
+      }),
+      signal: controller.signal,
     });
 
-    if (isValidMp3(audioBuffer)) {
-      return audioBuffer;
+    if (!resp.ok) {
+      throw new Error(`Nutq TTS API responded with status ${resp.status}`);
     }
-    throw new Error('Invalid MP3 buffer from Edge TTS');
-  } finally {
-    if (timer) clearTimeout(timer);
-    try {
-      if (typeof tts.close === 'function') tts.close();
-    } catch {
-      // Ignore close error
-    }
-  }
-}
 
-async function synthesizeShakir(text) {
-  let lastError = null;
-  const deadline = Date.now() + TOTAL_SYNTHESIS_BUDGET_MS;
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const remaining = deadline - Date.now();
-    if (remaining < 700) break;
-    try {
-      const buffer = await synthesizeWithEdgeOnce(text, Math.min(SINGLE_ATTEMPT_MAX_MS, remaining));
-      return { buffer, engine: LOCKED_VOICE.tag };
-    } catch (err) {
-      lastError = err;
-      if (attempt < MAX_ATTEMPTS && deadline - Date.now() > 800) {
-        await new Promise((r) => setTimeout(r, 80));
-      }
+    const arrayBuf = await resp.arrayBuffer();
+    const buffer = Buffer.from(arrayBuf);
+    if (!isValidMp3(buffer)) {
+      throw new Error('Invalid MP3 audio buffer received from Nutq.online');
     }
+
+    return { buffer, engine: `nutq-${LOCKED_VOICE}` };
+  } finally {
+    clearTimeout(timer);
   }
-  throw lastError || new Error('ar-EG-ShakirNeural synthesis failed');
 }
 
 function sendAudioResponse(req, res, buffer, engine, isHit) {
@@ -180,7 +119,7 @@ function sendAudioResponse(req, res, buffer, engine, isHit) {
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Content-Type', 'audio/mpeg');
   res.setHeader('Cache-Control', cacheHeader);
-  res.setHeader('X-TTS-Voice', LOCKED_VOICE.name);
+  res.setHeader('X-TTS-Voice', LOCKED_VOICE);
   res.setHeader('X-TTS-Engine', engine);
   res.setHeader('X-TTS-Cache', isHit ? 'HIT' : 'MISS');
 
@@ -229,7 +168,7 @@ export default async function handler(req, res) {
     return;
   }
 
-  const cacheKey = `${LOCKED_VOICE.name}:${cleaned}`;
+  const cacheKey = `${LOCKED_VOICE}:${cleaned}`;
 
   const cached = getCachedAudio(cacheKey);
   if (cached) {
@@ -239,7 +178,7 @@ export default async function handler(req, res) {
 
   let pending = inFlightRequests.get(cacheKey);
   if (!pending) {
-    pending = synthesizeShakir(cleaned)
+    pending = synthesizeViaNutq(cleaned)
       .then((result) => {
         setCachedAudio(cacheKey, result);
         return result;
@@ -251,16 +190,17 @@ export default async function handler(req, res) {
   }
 
   try {
-    const hardTimeout = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('TTS hard timeout exceeded')), 9000),
-    );
-    const { buffer, engine } = await Promise.race([pending, hardTimeout]);
+    const { buffer, engine } = await pending;
     sendAudioResponse(req, res, buffer, engine, false);
-  } catch (_err) {
+  } catch (err) {
     res.setHeader('Cache-Control', 'no-store');
-    res.status(500).json({ error: 'ar-EG-ShakirNeural synthesis failed' });
+    res.status(500).json({
+      error: 'TTS synthesis failed',
+      message: err instanceof Error ? err.message : 'Unknown TTS error',
+    });
   }
 }
+
 
 
 

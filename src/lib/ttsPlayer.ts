@@ -1,10 +1,10 @@
 /**
  * Single shared audio player for all card sections.
- * Plays ONLY Egyptian male neural voice (ar-EG-ShakirNeural) via /api/tts.
+ * Plays ONLY Egyptian male neural voice (ar-EG-ShakirNeural) via /api/tts (Nutq.online).
  *
  * Characteristics:
  * - Cleans Arabic text identically to /api/tts (replaces ﷺ, ۝, strips tashkeel, emojis, brackets, asterisks, list numbers)
- * - Splits into max 55-char chunks at word/punctuation boundaries
+ * - Splits into max 250-char chunks at sentence/word boundaries
  * - On button click: synchronously sets audio.src = '/api/tts?text=...' and calls audio.play() immediately
  *   inside click handler (NO await/fetch/blob)
  * - Plays next chunk on audio.onended
@@ -14,8 +14,8 @@
 
 const TTS_ERROR_MESSAGE = 'تعذر تشغيل الصوت';
 export const TTS_VOICE = 'ar-EG-ShakirNeural';
-const MAX_CHUNK_CHARS = 55;
-const WATCHDOG_TIMEOUT_MS = 12000;
+const MAX_CHUNK_CHARS = 250;
+const WATCHDOG_TIMEOUT_MS = 45000;
 const SILENT_DATA_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
