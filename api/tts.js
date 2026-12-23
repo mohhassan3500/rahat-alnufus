@@ -10,8 +10,9 @@ const LOCKED_VOICE = {
 };
 
 const MAX_TEXT_LENGTH = 60;
-const ATTEMPT_TIMEOUT_MS = 4200;
-const MAX_ATTEMPTS = 2; // Initial attempt + 1 retry
+const SINGLE_ATTEMPT_MAX_MS = 6000;
+const TOTAL_SYNTHESIS_BUDGET_MS = 9200;
+const MAX_ATTEMPTS = 4;
 
 // In-memory LRU-style cache for fast repeat playback
 const MAX_CACHE_ENTRIES = 500;
@@ -155,14 +156,17 @@ async function synthesizeWithEdgeOnce(text, timeoutMs) {
 
 async function synthesizeShakir(text) {
   let lastError = null;
+  const deadline = Date.now() + TOTAL_SYNTHESIS_BUDGET_MS;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const remaining = deadline - Date.now();
+    if (remaining < 700) break;
     try {
-      const buffer = await synthesizeWithEdgeOnce(text, ATTEMPT_TIMEOUT_MS);
+      const buffer = await synthesizeWithEdgeOnce(text, Math.min(SINGLE_ATTEMPT_MAX_MS, remaining));
       return { buffer, engine: LOCKED_VOICE.tag };
     } catch (err) {
       lastError = err;
-      if (attempt < MAX_ATTEMPTS) {
-        await new Promise((r) => setTimeout(r, 120));
+      if (attempt < MAX_ATTEMPTS && deadline - Date.now() > 800) {
+        await new Promise((r) => setTimeout(r, 80));
       }
     }
   }

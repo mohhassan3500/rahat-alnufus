@@ -15,7 +15,7 @@
 const TTS_ERROR_MESSAGE = 'تعذر تشغيل الصوت';
 export const TTS_VOICE = 'ar-EG-ShakirNeural';
 const MAX_CHUNK_CHARS = 55;
-const WATCHDOG_TIMEOUT_MS = 10000;
+const WATCHDOG_TIMEOUT_MS = 12000;
 const SILENT_DATA_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
