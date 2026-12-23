@@ -2,15 +2,15 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 export const maxDuration = 10;
 
-// Strictly locked to Male Egyptian Neural voice (NO other voices, NO fallbacks)
+// Strictly locked to Male Egyptian Neural voice
 const LOCKED_VOICE = {
   name: 'ar-EG-ShakirNeural',
   locale: 'ar-EG',
   tag: 'edge-ar-EG-ShakirNeural',
 };
 
-const MAX_TEXT_LENGTH = 60;
-const STRICT_TIMEOUT_MS = 7000;
+const MAX_TEXT_LENGTH = 90;
+const EDGE_TIMEOUT_MS = 5000;
 
 // In-memory LRU-style cache for fast repeat playback
 const MAX_CACHE_ENTRIES = 500;
@@ -18,8 +18,12 @@ const ttsCache = new Map();
 const inFlightRequests = new Map();
 
 /**
- * Strips Arabic tashkeel/diacritics, Quranic stop marks, symbols, and formatting
- * before calling Edge TTS (ar-EG-ShakirNeural).
+ * Cleans Arabic text before TTS:
+ * - Replaces ﷺ with صلى الله عليه وسلم and ﷻ with جل جلاله
+ * - Strips all Arabic tashkeel/diacritics (\u064B-\u065F, \u0670, \u0640, \u06D6-\u06ED)
+ * - Removes brackets, emojis, pictographs, list numbers, English letters
+ * - Replaces newlines with a single space
+ * - Collapses whitespace
  */
 function cleanAndStripArabicText(raw) {
   return String(raw || '')
@@ -27,15 +31,13 @@ function cleanAndStripArabicText(raw) {
     .replace(/ﷻ/g, 'جل جلاله')
     .replace(/\uFFFD/g, '، ')
     .replace(/…/g, '، ')
-    // Strip all Arabic tashkeel/diacritics & Quranic annotation signs
-    // \u064B-\u065F (fathatan, dammatan, kasratan, fatha, damma, kasra, shadda, sukun, etc.)
-    // \u0670 (dagger alif), \u0640 (tatweel), \u06D6-\u06ED (Quranic stop & pause marks)
+    // Strip Arabic diacritics / tashkeel & Quranic annotation signs
     .replace(/[\u064B-\u065F\u0670\u0640\u06D6-\u06ED]/g, '')
     // Remove list markers like "1.", "2-", "1)", "١.", "١-"
     .replace(/(?:^|\n)\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, ' ')
-    // Replace newlines with ". "
-    .replace(/\r?\n+/g, '. ')
-    // Remove inline numbered list markers after sentence punctuation
+    // Replace newlines with space
+    .replace(/\r?\n+/g, ' ')
+    // Remove inline numbered list markers after punctuation
     .replace(/([.،؛:!?؟])\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, '$1 ')
     // Remove emojis & pictographs
     .replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, ' ')
@@ -140,7 +142,7 @@ async function synthesizeWithEdge(text, timeoutMs) {
     if (isValidMp3(audioBuffer)) {
       return audioBuffer;
     }
-    throw new Error('Invalid MP3 buffer received');
+    throw new Error('Invalid MP3 buffer from Edge TTS');
   } finally {
     if (timer) clearTimeout(timer);
     try {
@@ -151,9 +153,76 @@ async function synthesizeWithEdge(text, timeoutMs) {
   }
 }
 
-async function synthesizeShakir(text) {
-  const buffer = await synthesizeWithEdge(text, STRICT_TIMEOUT_MS);
-  return { buffer, engine: LOCKED_VOICE.tag };
+async function synthesizeGoogleTTS(text) {
+  const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ar&q=${encodeURIComponent(text)}`;
+  const resp = await fetch(url, {
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      Referer: 'https://translate.google.com/',
+    },
+  });
+  if (!resp.ok) {
+    throw new Error(`Google TTS failed with status ${resp.status}`);
+  }
+  const arrayBuf = await resp.arrayBuffer();
+  const buffer = Buffer.from(arrayBuf);
+  if (!isValidMp3(buffer)) {
+    throw new Error('Google TTS returned invalid MP3 buffer');
+  }
+  return buffer;
+}
+
+async function synthesizeAudio(text, forceFallback = false) {
+  if (forceFallback) {
+    const buffer = await synthesizeGoogleTTS(text);
+    return { buffer, engine: 'google-translate-ar' };
+  }
+
+  // 1. Try Edge TTS (ar-EG-ShakirNeural) with strict 5-second timeout
+  try {
+    const buffer = await synthesizeWithEdge(text, EDGE_TIMEOUT_MS);
+    return { buffer, engine: LOCKED_VOICE.tag };
+  } catch (_edgeErr) {
+    // 2. Immediately fallback to fast HTTP Google Translate TTS (tl=ar) so it never hangs
+    const buffer = await synthesizeGoogleTTS(text);
+    return { buffer, engine: 'google-translate-ar' };
+  }
+}
+
+function sendAudioResponse(req, res, buffer, engine, isHit) {
+  const cacheHeader = 'public, max-age=86400';
+  const totalLength = buffer.length;
+
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Type', 'audio/mpeg');
+  res.setHeader('Cache-Control', cacheHeader);
+  res.setHeader('X-TTS-Engine', engine);
+  res.setHeader('X-TTS-Cache', isHit ? 'HIT' : 'MISS');
+
+  // Handle Safari HTTP Range requests (crucial for native iOS Safari <audio src="...">)
+  const range = req.headers.range;
+  if (range && range.startsWith('bytes=')) {
+    const parts = range.replace(/bytes=/, '').split('-');
+    const start = parseInt(parts[0], 10) || 0;
+    const end = parts[1] ? parseInt(parts[1], 10) : totalLength - 1;
+
+    if (start >= totalLength || end >= totalLength || start > end) {
+      res.setHeader('Content-Range', `bytes */${totalLength}`);
+      res.status(416).end();
+      return;
+    }
+
+    const chunk = buffer.subarray(start, end + 1);
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${totalLength}`);
+    res.setHeader('Content-Length', String(chunk.length));
+    res.send(chunk);
+    return;
+  }
+
+  res.setHeader('Content-Length', String(totalLength));
+  res.status(200).send(buffer);
 }
 
 export default async function handler(req, res) {
@@ -164,6 +233,7 @@ export default async function handler(req, res) {
 
   const rawQuery = req.query?.text;
   const rawText = Array.isArray(rawQuery) ? rawQuery[0] : rawQuery;
+  const forceFallback = req.query?.fallback === '1' || req.query?.fallback === 'true';
 
   if (typeof rawText !== 'string' || !rawText.trim()) {
     res.status(400).json({ error: 'Missing required text parameter' });
@@ -176,23 +246,17 @@ export default async function handler(req, res) {
     return;
   }
 
-  const cacheKey = `${LOCKED_VOICE.name}:${cleaned}`;
-  const cacheHeader = 'public, max-age=86400';
+  const cacheKey = `${forceFallback ? 'fallback' : LOCKED_VOICE.name}:${cleaned}`;
 
   const cached = getCachedAudio(cacheKey);
   if (cached) {
-    res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Cache-Control', cacheHeader);
-    res.setHeader('Content-Length', String(cached.buffer.length));
-    res.setHeader('X-TTS-Voice', LOCKED_VOICE.name);
-    res.setHeader('X-TTS-Cache', 'HIT');
-    res.status(200).send(cached.buffer);
+    sendAudioResponse(req, res, cached.buffer, cached.engine, true);
     return;
   }
 
   let pending = inFlightRequests.get(cacheKey);
   if (!pending) {
-    pending = synthesizeShakir(cleaned)
+    pending = synthesizeAudio(cleaned, forceFallback)
       .then((result) => {
         setCachedAudio(cacheKey, result);
         return result;
@@ -204,20 +268,12 @@ export default async function handler(req, res) {
   }
 
   try {
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Strict 7s timeout exceeded')), STRICT_TIMEOUT_MS),
-    );
-    const { buffer } = await Promise.race([pending, timeoutPromise]);
-
-    res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Cache-Control', cacheHeader);
-    res.setHeader('Content-Length', String(buffer.length));
-    res.setHeader('X-TTS-Voice', LOCKED_VOICE.name);
-    res.setHeader('X-TTS-Cache', 'MISS');
-    res.status(200).send(buffer);
+    const { buffer, engine } = await pending;
+    sendAudioResponse(req, res, buffer, engine, false);
   } catch (_err) {
     res.setHeader('Cache-Control', 'no-store');
     res.status(500).json({ error: 'TTS synthesis failed' });
   }
 }
+
 

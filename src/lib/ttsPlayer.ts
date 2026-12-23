@@ -1,21 +1,20 @@
 /**
  * Single shared audio player for all card sections.
- * Plays Egyptian male neural voice (ar-EG-ShakirNeural) via /api/tts.
+ * Plays Egyptian male neural voice (ar-EG-ShakirNeural) via /api/tts with instant fallback.
  *
  * Characteristics:
- * - Cleans Arabic text & strips tashkeel/diacritics/symbols
- * - Splits into max 55-char chunks at word/punctuation boundaries
- * - Unlocks audio element synchronously on click for iOS Safari
- * - Fetches /api/tts as Blob -> URL.createObjectURL(blob) to avoid Safari Range request errors
- * - Preloads the next chunk Blob while playing current chunk for gapless playback
- * - Shows "تعذر تشغيل الصوت" ONLY on real fetch/network error (never on pause/switch/abort)
- * - Watchdog clears loading state after 8s max
- * - Stop button immediately pauses audio, clears watchdog timeout, revokes blob URLs, and resets state
+ * - Cleans Arabic text & strips tashkeel/diacritics/emojis/brackets
+ * - Splits into max 90-char chunks at word/punctuation boundaries
+ * - Synchronously sets audio.src = '/api/tts?text=...' and calls audio.play() immediately
+ *   inside the user click handler (NO await/fetch/blob before play to preserve iOS user gesture)
+ * - Chain chunks via audio.onended
+ * - On audio.onerror, retries once with fallback=1, then immediately stops and clears loading
+ * - Stop button immediately pauses audio, clears watchdog timeout, and resets state
  */
 
 const TTS_ERROR_MESSAGE = 'تعذر تشغيل الصوت';
 export const TTS_VOICE = 'ar-EG-ShakirNeural';
-const MAX_CHUNK_CHARS = 55;
+const MAX_CHUNK_CHARS = 90;
 const WATCHDOG_TIMEOUT_MS = 8000;
 const SILENT_DATA_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
@@ -53,9 +52,6 @@ let activeChunkIndex = 0;
 let activeChunkTotal = 0;
 let playbackSessionId = 0;
 let watchdogTimeoutId: ReturnType<typeof setTimeout> | null = null;
-let activeAbortController: AbortController | null = null;
-const activeBlobUrls: string[] = [];
-const blobCache = new Map<string, Promise<Blob>>();
 let isAudioUnlocked = false;
 
 const stateListeners = new Set<(state: TtsState) => void>();
@@ -130,6 +126,7 @@ export function getGlobalAudio(): HTMLAudioElement | null {
 }
 
 function unlockAudioSynchronously(audio: HTMLAudioElement): void {
+  if (isAudioUnlocked) return;
   try {
     audio.src = SILENT_DATA_URI;
     const promise = audio.play();
@@ -142,25 +139,12 @@ function unlockAudioSynchronously(audio: HTMLAudioElement): void {
   }
 }
 
-function revokeAllBlobUrls(): void {
-  while (activeBlobUrls.length > 0) {
-    const url = activeBlobUrls.pop();
-    if (url) {
-      try {
-        URL.revokeObjectURL(url);
-      } catch {
-        // Ignore
-      }
-    }
-  }
-}
-
 /**
- * Cleans Arabic text and strips tashkeel/diacritics/symbols to optimize TTS synthesis:
+ * Cleans Arabic text and strips tashkeel/diacritics/emojis/brackets:
  * - Replaces `ﷺ` with `صلى الله عليه وسلم` and `ﷻ` with `جل جلاله`
  * - Strips all Arabic tashkeel/diacritics (\u064B-\u065F, \u0670, \u0640, \u06D6-\u06ED)
- * - Removes list numbers ("1.", "2-", "1)", "١.", "١-"), emojis, brackets, asterisks, English letters
- * - Replaces newlines with ". " and collapses multiple spaces
+ * - Removes list numbers, emojis, brackets, asterisks, English letters
+ * - Replaces newlines with a single space
  */
 export function cleanTextForTts(raw: string): string {
   return String(raw || '')
@@ -172,8 +156,8 @@ export function cleanTextForTts(raw: string): string {
     .replace(/[\u064B-\u065F\u0670\u0640\u06D6-\u06ED]/g, '')
     // Remove leading list numbers on lines: "1.", "2-", "1)", "١.", "١-"
     .replace(/(?:^|\n)\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, ' ')
-    // Replace newlines with ". "
-    .replace(/\r?\n+/g, '. ')
+    // Replace newlines with space
+    .replace(/\r?\n+/g, ' ')
     // Remove inline numbered list markers after punctuation
     .replace(/([.،؛:!?؟])\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, '$1 ')
     // Remove emojis & pictographs
@@ -205,7 +189,7 @@ export function buildSpokenText(parts: Array<string | undefined | null>): string
 }
 
 /**
- * Splits text into chunks of max 55 characters each at word/punctuation boundaries.
+ * Splits text into chunks of max 90 characters each at word/punctuation boundaries.
  */
 export function splitIntoChunks(text: string, maxLen = MAX_CHUNK_CHARS): string[] {
   const cleaned = cleanTextForTts(text);
@@ -250,45 +234,12 @@ export function splitIntoChunks(text: string, maxLen = MAX_CHUNK_CHARS): string[
   return chunks.filter(Boolean);
 }
 
-async function fetchChunkBlob(chunkText: string, signal?: AbortSignal): Promise<Blob> {
-  const key = chunkText.trim();
-  const cached = blobCache.get(key);
-  if (cached) {
-    return cached;
-  }
-
-  const promise = (async () => {
-    const url = `/api/tts?text=${encodeURIComponent(chunkText)}`;
-    const response = await fetch(url, { signal, cache: 'default' });
-    if (!response.ok) {
-      throw new Error(`TTS server responded with ${response.status}`);
-    }
-    const blob = await response.blob();
-    if (!blob || blob.size < 64) {
-      throw new Error('Invalid audio blob received');
-    }
-    return blob;
-  })();
-
-  blobCache.set(key, promise);
-  promise.catch(() => {
-    blobCache.delete(key);
-  });
-
-  return promise;
-}
-
 /**
  * Stops any active audio playback, clears timeouts, and resets loading/playing state.
  */
 export function stopAudio(): void {
   playbackSessionId++;
   clearWatchdog();
-
-  if (activeAbortController) {
-    activeAbortController.abort();
-    activeAbortController = null;
-  }
 
   if (globalAudio) {
     globalAudio.onended = null;
@@ -305,7 +256,6 @@ export function stopAudio(): void {
     }
   }
 
-  revokeAllBlobUrls();
   emitState(null, false, false, 0, 0);
 }
 
@@ -315,11 +265,12 @@ export const stopGlobalTts = stopAudio;
  * ONE shared playback function for all card types.
  *
  * Characteristics:
- * - Cleans text, splits into max 55-char chunks at word boundaries
+ * - Cleans text, splits into max 90-char chunks at word boundaries
  * - Synchronously unlocks audio element inside user gesture for iOS Safari
- * - Fetches /api/tts -> blob -> URL.createObjectURL -> audio.play()
- * - Preloads next chunk Blob while playing current
- * - Shows "تعذر تشغيل الصوت" ONLY on real network/fetch error (not on pause/switch)
+ * - Synchronously sets audio.src = '/api/tts?text=...' and calls audio.play() immediately
+ *   inside click handler (no await/fetch/blob)
+ * - Chains next chunk in audio.onended
+ * - On audio.onerror, retries once with fallback=1, then immediately stops and clears loading
  * - Watchdog clears loading after 8s max
  */
 export function playAudio(text: string, options?: PlayAudioOptions): void {
@@ -343,15 +294,13 @@ export function playAudio(text: string, options?: PlayAudioOptions): void {
     return;
   }
 
-  // 1. Synchronously unlock audio inside user click handler for iOS Safari
+  // Synchronously unlock audio inside user click handler for iOS Safari
   unlockAudioSynchronously(audio);
 
   const sessionId = ++playbackSessionId;
-  const abortCtrl = new AbortController();
-  activeAbortController = abortCtrl;
   const total = chunks.length;
 
-  async function playChunk(index: number) {
+  function playChunk(index: number, isFallback = false) {
     if (sessionId !== playbackSessionId || !audio) return;
     if (index >= chunks.length) {
       stopAudio();
@@ -359,67 +308,70 @@ export function playAudio(text: string, options?: PlayAudioOptions): void {
     }
 
     const chunk = chunks[index];
+    const url = `/api/tts?text=${encodeURIComponent(chunk)}${isFallback ? '&fallback=1' : ''}`;
 
     // Emit loading state for current chunk
     emitState(ownerKey, true, false, index + 1, total);
 
-    // Start 8-second watchdog: if audio hangs or fails to play within 8s, stop and toast
+    // Watchdog: clear loading after 8s max if audio hangs
     startWatchdog(onToast);
 
-    // Preload next chunk Blob in parallel if available
-    if (index + 1 < chunks.length) {
-      fetchChunkBlob(chunks[index + 1], abortCtrl.signal).catch(() => {});
-    }
-
-    try {
-      const blob = await fetchChunkBlob(chunk, abortCtrl.signal);
+    audio.onended = () => {
       if (sessionId !== playbackSessionId) return;
+      playChunk(index + 1, false);
+    };
 
-      const blobUrl = URL.createObjectURL(blob);
-      activeBlobUrls.push(blobUrl);
+    audio.onplaying = () => {
+      if (sessionId !== playbackSessionId) return;
+      clearWatchdog();
+      emitState(ownerKey, false, true, index + 1, total);
+    };
 
-      audio.onended = () => {
-        if (sessionId !== playbackSessionId) return;
-        playChunk(index + 1);
-      };
+    audio.onwaiting = () => {
+      if (sessionId !== playbackSessionId) return;
+      emitState(ownerKey, true, false, index + 1, total);
+    };
 
-      audio.onerror = () => {
-        if (sessionId !== playbackSessionId) return;
+    audio.onerror = () => {
+      if (sessionId !== playbackSessionId) return;
+      if (!isFallback) {
+        // Try fast fallback once
+        playChunk(index, true);
+      } else {
         stopAudio();
         onToast?.(TTS_ERROR_MESSAGE);
-      };
+      }
+    };
 
-      audio.onplaying = () => {
-        if (sessionId !== playbackSessionId) return;
-        clearWatchdog();
-        emitState(ownerKey, false, true, index + 1, total);
-      };
-
-      audio.onwaiting = () => {
-        if (sessionId !== playbackSessionId) return;
-        emitState(ownerKey, true, false, index + 1, total);
-      };
-
-      audio.src = blobUrl;
+    // Synchronously set audio.src and call audio.play() immediately inside user click handler
+    audio.src = url;
+    try {
       const playPromise = audio.play();
       if (playPromise && typeof playPromise.catch === 'function') {
         playPromise.catch((err) => {
           if (sessionId !== playbackSessionId) return;
           if (err?.name === 'AbortError') return;
-          stopAudio();
-          onToast?.(TTS_ERROR_MESSAGE);
+          if (!isFallback) {
+            playChunk(index, true);
+          } else {
+            stopAudio();
+            onToast?.(TTS_ERROR_MESSAGE);
+          }
         });
       }
-    } catch (err: unknown) {
+    } catch {
       if (sessionId !== playbackSessionId) return;
-      if (err instanceof Error && err.name === 'AbortError') return;
-      // Real fetch/network error encountered
-      stopAudio();
-      onToast?.(TTS_ERROR_MESSAGE);
+      if (!isFallback) {
+        playChunk(index, true);
+      } else {
+        stopAudio();
+        onToast?.(TTS_ERROR_MESSAGE);
+      }
     }
   }
 
-  void playChunk(0);
+  // Synchronously start chunk 0 inside user gesture
+  playChunk(0, false);
 }
 
 /**
@@ -433,7 +385,7 @@ export function playUnifiedAudio(
 }
 
 /**
- * Optional proactive unlock helper for App lifecycle.
+ * Proactive unlock helper for App lifecycle.
  */
 export function initGlobalTtsUnlock(): () => void {
   if (typeof window === 'undefined') return () => {};
@@ -469,6 +421,7 @@ export function preloadCardAudio(
   _text?: string,
   _warmTts?: boolean,
 ): void {
-  // Preloading is managed via in-flight Blob cache in playAudio
+  // Direct streaming via audio.src = /api/tts?text=... requires no prefetch
 }
+
 
