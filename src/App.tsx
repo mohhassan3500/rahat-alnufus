@@ -902,6 +902,14 @@ export default function App() {
             <AdhkarView
               onBackHome={() => setSelectedCategoryId(null)}
               onToast={showToast}
+              onBeforeSpeak={() => {
+                stopOpeningAyah();
+                if (searchAudioRef.current) {
+                  searchAudioRef.current.pause();
+                  setSearchPlaying(false);
+                }
+              }}
+              stopSignal={stopReflectionAudioSignal}
             />
           ) : activeCategory.id === 'allah_names' ? (
             <NamesView

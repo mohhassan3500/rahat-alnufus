@@ -131,10 +131,12 @@ export function TeachingsSection({
                   chunkIndex={reader.chunkIndex}
                   chunkTotal={reader.chunkTotal}
                   accent="indigo"
+                  preloadCardId={item.id}
+                  preloadText={`${item.title}. ${item.text}. ${item.benefit}. ${item.action}`}
                   onPlay={() =>
                     reader.togglePlay(
                       item.id,
-                      `${item.title}. التصنيف: ${item.subcategory}. ${item.text}. الفائدة المبسطة: ${item.benefit}`,
+                      `${item.title}. ${item.text}. ${item.benefit}. ${item.action}`,
                     )
                   }
                   onStop={reader.stop}

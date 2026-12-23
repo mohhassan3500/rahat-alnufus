@@ -227,6 +227,8 @@ export function NamesView({
                       chunkIndex={reader.chunkIndex}
                       chunkTotal={reader.chunkTotal}
                       accent="orange"
+                      preloadCardId={item.id}
+                      preloadText={`${item.name}. ${item.meaning}. ${item.simplify}. ${item.action}`}
                       onPlay={() =>
                         reader.togglePlay(
                           item.id,

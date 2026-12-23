@@ -2,17 +2,20 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 // Primary: Male Egyptian Neural voice
 const PRIMARY_VOICE = { name: 'ar-EG-ShakirNeural', locale: 'ar-EG', tag: 'edge-ar-EG-ShakirNeural' };
-// Fallback 1: Male Saudi Neural voice (NEVER female)
-const FALLBACK_VOICE = { name: 'ar-SA-HamedNeural', locale: 'ar-SA', tag: 'edge-ar-SA-HamedNeural' };
+// Fallback 1 & 2: Male Gulf Neural voices (NEVER female)
+const FALLBACK_VOICES = [
+  { name: 'ar-SA-HamedNeural', locale: 'ar-SA', tag: 'edge-ar-SA-HamedNeural' },
+  { name: 'ar-AE-HamdanNeural', locale: 'ar-AE', tag: 'edge-ar-AE-HamdanNeural' },
+];
 
-// Per-attempt timeouts kept compact so client's 8s timeout isn't stalled unnecessarily
-const PRIMARY_TIMEOUT_MS = 5000;
-const FALLBACK_TIMEOUT_MS = 6000;
+// Compact timeouts so worst-case primary attempt + male fallback finishes within client's 8s timeout
+const PRIMARY_TIMEOUT_MS = 3800;
+const FALLBACK_TIMEOUT_MS = 5500;
 const HTTP_TIMEOUT_MS = 5000;
 const MAX_TEXT_LENGTH = 500;
 
-// In-memory circuit breaker when ShakirNeural fails twice consecutively
-const SHAKIR_COOLDOWN_MS = 90_000;
+// In-memory circuit breaker when ShakirNeural drops connections upstream
+const SHAKIR_COOLDOWN_MS = 5 * 60_000;
 let shakirCooldownUntil = 0;
 
 // Small in-memory LRU-style cache (insertion order) for fast repeat playback
@@ -179,30 +182,31 @@ async function synthesizeMaleArabic(text) {
   const now = Date.now();
   const shakirAvailable = now >= shakirCooldownUntil;
 
-  // 1. Primary: Male Egyptian Neural (ar-EG-ShakirNeural) with 1 retry
+  // 1. Primary: Male Egyptian Neural (ar-EG-ShakirNeural) — single fast attempt so fallback fits inside 8s
   if (shakirAvailable) {
     try {
-      const buffer = await synthesizeWithEdgeVoice(text, PRIMARY_VOICE, PRIMARY_TIMEOUT_MS, 2);
+      const buffer = await synthesizeWithEdgeVoice(text, PRIMARY_VOICE, PRIMARY_TIMEOUT_MS, 1);
       shakirCooldownUntil = 0;
       return { buffer, engine: PRIMARY_VOICE.tag };
-    } catch (err) {
+    } catch {
       shakirCooldownUntil = Date.now() + SHAKIR_COOLDOWN_MS;
-      console.warn(
-        'ShakirNeural failed after retry, falling back to male ar-SA-HamedNeural:',
-        err?.message || err,
+      console.info(
+        'TTS fallback: ar-EG-ShakirNeural unavailable upstream, serving male ar-SA-HamedNeural.',
       );
     }
   }
 
-  // 2. Fallback 1: Male Saudi Neural (ar-SA-HamedNeural) with 1 retry
-  try {
-    const buffer = await synthesizeWithEdgeVoice(text, FALLBACK_VOICE, FALLBACK_TIMEOUT_MS, 2);
-    return { buffer, engine: FALLBACK_VOICE.tag };
-  } catch (err) {
-    console.warn('HamedNeural failed:', err?.message || err);
+  // 2. Fallbacks: Male Saudi & Emirati Neural voices (never female)
+  for (const voice of FALLBACK_VOICES) {
+    try {
+      const buffer = await synthesizeWithEdgeVoice(text, voice, FALLBACK_TIMEOUT_MS, 1);
+      return { buffer, engine: voice.tag };
+    } catch {
+      console.info(`TTS fallback: ${voice.name} unavailable, trying next male engine.`);
+    }
   }
 
-  // 3. Fallback 2: Male Saudi VoiceRSS (Salim) only if key is configured
+  // 3. Last resort: Male Saudi VoiceRSS (Salim) only if env key is configured
   const buffer = await synthesizeWithVoiceRssMale(text);
   return { buffer, engine: 'voicerss-ar-sa-Salim' };
 }
@@ -221,45 +225,57 @@ export default async function handler(req, res) {
     return;
   }
 
+  const rawIdQuery = req.query?.id;
+  const rawId = Array.isArray(rawIdQuery) ? rawIdQuery[0] : rawIdQuery;
+  const safeId =
+    typeof rawId === 'string' && rawId.trim()
+      ? rawId.trim().replace(/[^a-zA-Z0-9:_-]/g, '').slice(0, 64)
+      : '';
+
   const cleaned = cleanArabicText(rawText).slice(0, MAX_TEXT_LENGTH);
   if (!cleaned) {
     res.status(400).json({ error: 'Text contains no speakable content' });
     return;
   }
 
+  const cacheKey = safeId ? `${safeId}:${cleaned}` : cleaned;
+  const cacheHeader = 'public, max-age=31536000, s-maxage=31536000, immutable';
+
   // Return cached MP3 immediately if present
-  const cached = getCachedAudio(cleaned);
+  const cached = getCachedAudio(cacheKey);
   if (cached) {
     res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', cacheHeader);
     res.setHeader('Content-Length', String(cached.buffer.length));
     res.setHeader('X-TTS-Engine', cached.engine);
     res.setHeader('X-TTS-Cache', 'HIT');
+    if (safeId) res.setHeader('X-TTS-Id', safeId);
     res.status(200).send(cached.buffer);
     return;
   }
 
   // Deduplicate concurrent identical synthesis requests
-  let pending = inFlightRequests.get(cleaned);
+  let pending = inFlightRequests.get(cacheKey);
   if (!pending) {
     pending = synthesizeMaleArabic(cleaned)
       .then((result) => {
-        setCachedAudio(cleaned, result);
+        setCachedAudio(cacheKey, result);
         return result;
       })
       .finally(() => {
-        inFlightRequests.delete(cleaned);
+        inFlightRequests.delete(cacheKey);
       });
-    inFlightRequests.set(cleaned, pending);
+    inFlightRequests.set(cacheKey, pending);
   }
 
   try {
     const { buffer, engine } = await pending;
     res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', cacheHeader);
     res.setHeader('Content-Length', String(buffer.length));
     res.setHeader('X-TTS-Engine', engine);
     res.setHeader('X-TTS-Cache', 'MISS');
+    if (safeId) res.setHeader('X-TTS-Id', safeId);
     res.status(200).send(buffer);
   } catch (err) {
     console.warn('All male TTS engines failed:', err?.message || err);

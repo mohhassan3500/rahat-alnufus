@@ -192,6 +192,7 @@ export function GlobalSearchResults({
         benefit: a.virtue,
         action: a.action,
         source: a.source,
+        audioCardId: a.id,
       });
     }
 
@@ -242,12 +243,12 @@ export function GlobalSearchResults({
         badgeBg: 'bg-[#FAF6F0] dark:bg-[#2A231A]',
         badgeText: 'text-[#8A6530] dark:text-[#E5C185]',
         title: r.title,
-        text: `${r.verseOrHadith || ''} ${r.simplification || ''} ${r.coreIdea || ''}`,
+        text: r.coreIdea,
         categoryLabel: 'خواطر وتدبر',
-        benefit: r.alternativeReflection?.text,
+        benefit: r.simplification,
         action: r.practicalStep,
         source: r.reference || 'تدبر قرآني ونبوي',
-        audioCardId: numId,
+        audioCardId: numId ? 10000 + numId : undefined,
       });
     }
 

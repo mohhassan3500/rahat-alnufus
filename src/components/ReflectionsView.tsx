@@ -31,6 +31,20 @@ import {
 } from '../data/reflections';
 import { formatDuration } from '../lib/storage';
 import { AyahAudioInfo, getReflectionAyahAudio } from '../lib/quranAudio';
+import { useNeuralReader } from '../hooks/useNeuralReader';
+import { NeuralReadButtons } from './NeuralReadButtons';
+
+function getReflectionAudioId(item: ReflectionItem): number {
+  const match = item.id.match(/(\d+)$/);
+  if (!item.isCustom && match) {
+    return 10000 + Number(match[1]);
+  }
+  let hash = 5381;
+  for (let i = 0; i < item.id.length; i++) {
+    hash = ((hash << 5) + hash + item.id.charCodeAt(i)) | 0;
+  }
+  return 20000 + (Math.abs(hash) % 900000);
+}
 
 interface ReflectionsViewProps {
   onBackHome: () => void;
@@ -120,9 +134,21 @@ export function ReflectionsView({
     }
   }, [stopAudioSignal, stopRecitation]);
 
+  const handleBeforeExplanationPlay = useCallback(() => {
+    stopRecitation();
+    onBeforePlayAudio?.();
+  }, [onBeforePlayAudio, stopRecitation]);
+
+  const explanationReader = useNeuralReader({
+    onToast,
+    onBeforePlay: handleBeforeExplanationPlay,
+    stopSignal: stopAudioSignal,
+  });
+
   const handleToggleAyahAudio = async (item: ReflectionItem, info: AyahAudioInfo) => {
     const el = audioRef.current;
     if (!el) return;
+    explanationReader.stop();
 
     // Toggle play/pause on the currently active card
     if (audioItemId === item.id && el.getAttribute('src')) {
@@ -738,9 +764,28 @@ export function ReflectionsView({
                   )}
                 </div>
 
-                {/* Action Row: Favorite & Share */}
+                {/* Action Row: Explanation TTS, Favorite & Share */}
                 <div className="pt-2 border-t border-[#EFE6D8] dark:border-[#30281F] flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap">
+                    <NeuralReadButtons
+                      isActive={explanationReader.activeId === getReflectionAudioId(item)}
+                      isLoading={explanationReader.isLoading}
+                      isPlaying={explanationReader.isPlaying}
+                      chunkIndex={explanationReader.chunkIndex}
+                      chunkTotal={explanationReader.chunkTotal}
+                      accent="orange"
+                      idleLabel="استمع للشرح"
+                      preloadCardId={getReflectionAudioId(item)}
+                      preloadText={`${item.title}. ${item.coreIdea}. ${item.simplification}. ${item.practicalStep}`}
+                      onPlay={() =>
+                        explanationReader.togglePlay(
+                          getReflectionAudioId(item),
+                          `${item.title}. ${item.coreIdea}. ${item.simplification}. ${item.practicalStep}`,
+                        )
+                      }
+                      onStop={explanationReader.stop}
+                    />
+
                     <button
                       type="button"
                       onClick={() => toggleFavorite(item.id)}

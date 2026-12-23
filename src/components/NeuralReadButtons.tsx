@@ -1,4 +1,6 @@
+import { useEffect, useRef } from 'react';
 import { Loader2, Square, Volume2 } from 'lucide-react';
+import { preloadCardAudio } from '../lib/ttsPlayer';
 
 interface NeuralReadButtonsProps {
   isActive: boolean;
@@ -9,6 +11,9 @@ interface NeuralReadButtonsProps {
   onPlay: () => void;
   onStop: () => void;
   accent?: 'orange' | 'purple' | 'indigo';
+  idleLabel?: string;
+  preloadCardId?: number;
+  preloadText?: string;
 }
 
 const ACCENT_MAP: Record<
@@ -50,7 +55,34 @@ export function NeuralReadButtons({
   onPlay,
   onStop,
   accent = 'purple',
+  idleLabel = 'استمع للقراءة',
+  preloadCardId,
+  preloadText,
 }: NeuralReadButtonsProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (preloadCardId === undefined || !Number.isFinite(preloadCardId)) return;
+    const node = containerRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      preloadCardAudio(preloadCardId, preloadText, false);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          preloadCardAudio(preloadCardId, preloadText, false);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '250px' },
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [preloadCardId, preloadText]);
+
   const styles = ACCENT_MAP[accent];
   const loadingThis = isActive && isLoading;
   const loadingFirstChunk = loadingThis && chunkIndex <= 1;
@@ -58,7 +90,7 @@ export function NeuralReadButtons({
   const showChunkProgress = isActive && chunkTotal > 1;
 
   return (
-    <div className="inline-flex items-center gap-2 shrink-0 flex-wrap">
+    <div ref={containerRef} className="inline-flex items-center gap-2 shrink-0 flex-wrap">
       <button
         type="button"
         data-tts-play="true"
@@ -87,7 +119,7 @@ export function NeuralReadButtons({
         ) : (
           <>
             <Volume2 className="w-4 h-4" />
-            <span>استمع للقراءة</span>
+            <span>{idleLabel}</span>
           </>
         )}
       </button>

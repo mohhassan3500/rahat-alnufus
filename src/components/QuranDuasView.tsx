@@ -15,6 +15,18 @@ import {
 import quranDuasJson from '../data/quranDuas.json';
 import { buildAyahAudioUrl } from '../lib/quranAudio';
 import { formatDuration } from '../lib/storage';
+import { useNeuralReader } from '../hooks/useNeuralReader';
+import { NeuralReadButtons } from './NeuralReadButtons';
+
+const QURAN_DUA_EXPLAIN_ID_OFFSET = 15000;
+
+function getQuranDuaExplainAudioId(id: number): number {
+  return QURAN_DUA_EXPLAIN_ID_OFFSET + Number(id);
+}
+
+function getQuranDuaExplainText(item: QuranDuaItem): string {
+  return `${item.title}. ${item.benefit}. ${item.action}`;
+}
 
 export interface QuranDuaItem {
   id: number;
@@ -114,6 +126,17 @@ export function QuranDuasView({
     }
   }, [stopAudioSignal, stopPlayback]);
 
+  const handleBeforeExplanationPlay = useCallback(() => {
+    stopPlayback();
+    onBeforePlayAudio?.();
+  }, [onBeforePlayAudio, stopPlayback]);
+
+  const explanationReader = useNeuralReader({
+    onToast,
+    onBeforePlay: handleBeforeExplanationPlay,
+    stopSignal: stopAudioSignal,
+  });
+
   const startQueueIndex = useCallback(
     async (index: number) => {
       const el = audioRef.current;
@@ -148,6 +171,7 @@ export function QuranDuasView({
   const handleTogglePlay = async (item: QuranDuaItem) => {
     const el = audioRef.current;
     if (!el) return;
+    explanationReader.stop();
 
     if (activeId === item.id && el.getAttribute('src')) {
       if (el.paused) {
@@ -306,6 +330,8 @@ export function QuranDuasView({
                 ? `سورة ${item.surah} · آية ${item.ayah_num}-${item.end_ayah}`
                 : `سورة ${item.surah} · آية ${item.ayah_num}`;
             const hasSequence = Boolean(item.end_ayah && item.end_ayah > item.ayah_num);
+            const explainId = getQuranDuaExplainAudioId(item.id);
+            const explainText = getQuranDuaExplainText(item);
 
             return (
               <article
@@ -430,7 +456,7 @@ export function QuranDuasView({
                     {item.source}
                   </p>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
                       onClick={() => void handleTogglePlay(item)}
@@ -469,6 +495,20 @@ export function QuranDuasView({
                         <Square className="w-3.5 h-3.5 fill-current" />
                       </button>
                     )}
+
+                    <NeuralReadButtons
+                      isActive={explanationReader.activeId === explainId}
+                      isLoading={explanationReader.isLoading}
+                      isPlaying={explanationReader.isPlaying}
+                      chunkIndex={explanationReader.chunkIndex}
+                      chunkTotal={explanationReader.chunkTotal}
+                      accent="orange"
+                      idleLabel="استمع للشرح"
+                      preloadCardId={explainId}
+                      preloadText={explainText}
+                      onPlay={() => explanationReader.togglePlay(explainId, explainText)}
+                      onStop={explanationReader.stop}
+                    />
                   </div>
                 </div>
               </article>

@@ -224,10 +224,12 @@ export function WisdomSection({
                     chunkIndex={reader.chunkIndex}
                     chunkTotal={reader.chunkTotal}
                     accent="purple"
+                    preloadCardId={item.id}
+                    preloadText={`${item.title}. ${item.text}. ${item.benefit}. ${item.action}`}
                     onPlay={() =>
                       reader.togglePlay(
                         item.id,
-                        `${item.title}. ${item.text}. الفائدة: ${item.benefit}`,
+                        `${item.title}. ${item.text}. ${item.benefit}. ${item.action}`,
                       )
                     }
                     onStop={reader.stop}

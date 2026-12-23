@@ -13,6 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import adhkarJson from '../data/adhkar.json';
+import { useNeuralReader } from '../hooks/useNeuralReader';
+import { NeuralReadButtons } from './NeuralReadButtons';
 
 export interface DhikrJsonItem {
   id: number;
@@ -111,9 +113,21 @@ function saveCounters(counters: Record<number, number>): void {
 interface AdhkarViewProps {
   onBackHome: () => void;
   onToast: (message: string) => void;
+  onBeforeSpeak?: () => void;
+  stopSignal?: number;
 }
 
-export function AdhkarView({ onBackHome, onToast }: AdhkarViewProps) {
+export function AdhkarView({
+  onBackHome,
+  onToast,
+  onBeforeSpeak,
+  stopSignal = 0,
+}: AdhkarViewProps) {
+  const reader = useNeuralReader({
+    onToast,
+    onBeforePlay: onBeforeSpeak,
+    stopSignal,
+  });
   const [activeTab, setActiveTab] = useState<SubTab>('الكل');
   const [searchQuery, setSearchQuery] = useState('');
   const [counters, setCounters] = useState<Record<number, number>>(() => loadCounters());
@@ -488,9 +502,27 @@ export function AdhkarView({ onBackHome, onToast }: AdhkarViewProps) {
                   {item.source}
                 </p>
 
-                {/* Actions: Daily Done Tracker + Copy + Tasbeeh Counter */}
+                {/* Actions: Listen + Daily Done Tracker + Copy + Tasbeeh Counter */}
                 <div className="pt-3 border-t border-stone-200/70 dark:border-[#223529] flex items-center justify-between gap-2.5 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap">
+                    <NeuralReadButtons
+                      isActive={reader.activeId === item.id}
+                      isLoading={reader.isLoading}
+                      isPlaying={reader.isPlaying}
+                      chunkIndex={reader.chunkIndex}
+                      chunkTotal={reader.chunkTotal}
+                      accent="orange"
+                      preloadCardId={item.id}
+                      preloadText={`${item.title}. ${item.text}. ${item.virtue}. ${item.action}`}
+                      onPlay={() =>
+                        reader.togglePlay(
+                          item.id,
+                          `${item.title}. ${item.text}. ${item.virtue}. ${item.action}`,
+                        )
+                      }
+                      onStop={reader.stop}
+                    />
+
                     <button
                       type="button"
                       onClick={() => toggleDailyDone(item.id)}

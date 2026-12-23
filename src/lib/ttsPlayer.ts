@@ -1,20 +1,16 @@
 const TTS_ERROR_MESSAGE = 'تعذر تشغيل الصوت';
+const AUDIO_CACHE_VERSION = '3';
 const TTS_FETCH_TIMEOUT_MS = 8000;
+const FIRST_CHUNK_MAX_CHARS = 90;
 const MAX_CHUNK_CHARS = 450;
 const MAX_CHUNKS = 3;
-const SESSION_CACHE_KEY = 'raha_tts_cache_v1';
+const SESSION_CACHE_KEY = 'raha_tts_cache_v3';
 const MAX_SESSION_CACHE_ENTRIES = 18;
+const MAX_CONCURRENT_PRELOADS = 2;
 
 // Tiny valid silent PCM WAV for iOS Safari autoplay unlock on first user gesture
 const SILENT_AUDIO_DATA_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
-
-// Known pre-generated ShakirNeural static MP3 card IDs in /public/audio
-const STATIC_AUDIO_IDS = new Set<number>([
-  ...Array.from({ length: 40 }, (_, i) => 101 + i), // Hadiths 101–140
-  501, 502, 503, 504, 505,                          // Elegy 501–505
-  ...Array.from({ length: 10 }, (_, i) => 601 + i), // Wisdom 601–610
-]);
 
 export interface TtsState {
   ownerKey: string | null;
@@ -29,8 +25,14 @@ interface SessionCacheRecord {
   ts: number;
 }
 
-// In-memory cache: cacheKey -> array of playable URLs (object URLs or data URLs)
+// In-memory caches
 export const audioCache: Record<string, string[]> = {};
+const staticBlobUrlCache = new Map<number, string>();
+const missingStaticIds = new Set<number>();
+const inFlightStaticPreloads = new Map<number, Promise<string | null>>();
+const preloadQueue: Array<{ cardId: number; fallbackText?: string; warmTts?: boolean }> = [];
+let activePreloads = 0;
+
 const objectUrls = new Set<string>();
 
 let cachedAudio: HTMLAudioElement | null = null;
@@ -82,6 +84,7 @@ export function subscribeTts(listener: (state: TtsState) => void): () => void {
 
 function cleanTextForTts(raw: string): string {
   return raw
+    .replace(/ﷺ/g, 'صلى الله عليه وسلم')
     // Strip Arabic tashkeel / diacritics / tatweel
     .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
     // Strip decorative symbols & SSML-sensitive characters
@@ -107,6 +110,51 @@ function makeCacheKey(cardId: number, cleanedText: string): string {
   return `${cardId}:${hashText(cleanedText)}`;
 }
 
+function takePrefixChunk(text: string, maxLen: number): { head: string; tail: string } {
+  if (text.length <= maxLen) {
+    return { head: text, tail: '' };
+  }
+
+  const window = text.slice(0, maxLen);
+
+  // Prefer the end of the first sentence within 90 chars
+  const sentenceMatch = Math.max(
+    window.lastIndexOf('. '),
+    window.lastIndexOf('! '),
+    window.lastIndexOf('؟ '),
+    window.lastIndexOf('؛ '),
+  );
+  if (sentenceMatch >= 8) {
+    return {
+      head: text.slice(0, sentenceMatch + 1).trim(),
+      tail: text.slice(sentenceMatch + 1).trim(),
+    };
+  }
+
+  // Fallback to comma boundary
+  const commaMatch = Math.max(window.lastIndexOf('، '), window.lastIndexOf(', '));
+  if (commaMatch >= 16) {
+    return {
+      head: text.slice(0, commaMatch + 1).trim(),
+      tail: text.slice(commaMatch + 1).trim(),
+    };
+  }
+
+  // Fallback to word boundary
+  const spaceMatch = window.lastIndexOf(' ');
+  if (spaceMatch >= 12) {
+    return {
+      head: text.slice(0, spaceMatch).trim(),
+      tail: text.slice(spaceMatch).trim(),
+    };
+  }
+
+  return {
+    head: window.trim(),
+    tail: text.slice(maxLen).trim(),
+  };
+}
+
 function splitLongSegment(segment: string, maxLen: number): string[] {
   const parts: string[] = [];
   const clauses = segment.split(/(?<=[،,;])\s+/);
@@ -125,7 +173,6 @@ function splitLongSegment(segment: string, maxLen: number): string[] {
     if (clause.length <= maxLen) {
       current = clause;
     } else {
-      // Split by words as last resort
       for (const word of clause.split(/\s+/)) {
         if (!word) continue;
         if ((current + ' ' + word).trim().length <= maxLen) {
@@ -144,45 +191,49 @@ function splitLongSegment(segment: string, maxLen: number): string[] {
 }
 
 /**
- * Splits cleaned Arabic text into at most 3 chunks of up to 450 characters each,
- * preferring sentence boundaries for natural, fast playback.
+ * Keeps the first chunk short (<= 90 chars) for fast time-to-first-audio on runtime /api/tts,
+ * then packs remaining text into at most 2 more chunks (<= 450 chars each).
  */
 function splitIntoChunks(text: string): string[] {
   const cleaned = cleanTextForTts(text);
   if (!cleaned) return [];
-  if (cleaned.length <= MAX_CHUNK_CHARS) return [cleaned];
+  if (cleaned.length <= FIRST_CHUNK_MAX_CHARS) return [cleaned];
 
-  const sentences = cleaned.split(/(?<=[.!؟؛])\s+/).filter(Boolean);
-  const packed: string[] = [];
+  const { head, tail } = takePrefixChunk(cleaned, FIRST_CHUNK_MAX_CHARS);
+  if (!tail) return [head];
+
+  const sentences = tail.split(/(?<=[.!؟؛])\s+/).filter(Boolean);
+  const restPacked: string[] = [];
   let current = '';
 
   for (const sentence of sentences) {
     if (sentence.length > MAX_CHUNK_CHARS) {
       if (current) {
-        packed.push(current.trim());
+        restPacked.push(current.trim());
         current = '';
       }
-      packed.push(...splitLongSegment(sentence, MAX_CHUNK_CHARS));
+      restPacked.push(...splitLongSegment(sentence, MAX_CHUNK_CHARS));
       continue;
     }
     if ((current + ' ' + sentence).trim().length <= MAX_CHUNK_CHARS) {
       current = current ? `${current} ${sentence}` : sentence;
     } else {
-      if (current) packed.push(current.trim());
+      if (current) restPacked.push(current.trim());
       current = sentence;
     }
   }
   if (current.trim()) {
-    packed.push(current.trim());
+    restPacked.push(current.trim());
   }
 
-  // Enforce max 3 chunks (merging trailing segments safely within MAX_CHUNK_CHARS if possible)
-  if (packed.length <= MAX_CHUNKS) return packed;
+  const maxRest = MAX_CHUNKS - 1;
+  if (restPacked.length <= maxRest) {
+    return [head, ...restPacked].filter(Boolean);
+  }
 
-  const limited = packed.slice(0, MAX_CHUNKS - 1);
-  const rest = packed.slice(MAX_CHUNKS - 1).join(' ');
-  limited.push(rest.slice(0, MAX_CHUNK_CHARS).trim());
-  return limited.filter(Boolean);
+  const limitedRest = restPacked.slice(0, maxRest - 1);
+  const overflow = restPacked.slice(maxRest - 1).join(' ').slice(0, MAX_CHUNK_CHARS).trim();
+  return [head, ...limitedRest, overflow].filter(Boolean);
 }
 
 function readSessionCache(): Record<string, SessionCacheRecord> {
@@ -212,14 +263,13 @@ function writeSessionCache(cacheKey: string, dataUrls: string[]): void {
     try {
       window.sessionStorage.setItem(SESSION_CACHE_KEY, JSON.stringify(store));
     } catch {
-      // Quota exceeded: keep only the newest few items and retry once
       const trimmedEntries = entries.slice(-6);
       const trimmed: Record<string, SessionCacheRecord> = {};
       for (const [k, v] of trimmedEntries) trimmed[k] = v;
       try {
         window.sessionStorage.setItem(SESSION_CACHE_KEY, JSON.stringify(trimmed));
       } catch {
-        // Skip sessionStorage silently; memory cache still works
+        // Memory cache still holds the audio
       }
     }
   } catch {
@@ -252,11 +302,14 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-async function fetchTtsChunkBlob(text: string, signal: AbortSignal): Promise<Blob> {
-  const url = `/api/tts?text=${encodeURIComponent(text)}`;
+async function fetchTtsChunkBlob(
+  cacheId: string,
+  text: string,
+  signal: AbortSignal,
+): Promise<Blob> {
+  const url = `/api/tts?v=${AUDIO_CACHE_VERSION}&id=${encodeURIComponent(cacheId)}&text=${encodeURIComponent(text)}`;
   let lastError: unknown = null;
 
-  // Retry once on failure, each attempt capped at 8s timeout
   for (let attempt = 1; attempt <= 2; attempt++) {
     if (signal.aborted) {
       throw new DOMException('Aborted', 'AbortError');
@@ -295,6 +348,110 @@ async function fetchTtsChunkBlob(text: string, signal: AbortSignal): Promise<Blo
   }
 
   throw lastError || new Error('TTS fetch failed');
+}
+
+function fetchStaticCardMp3(cardId: number): Promise<string | null> {
+  const cached = staticBlobUrlCache.get(cardId);
+  if (cached) return Promise.resolve(cached);
+  if (missingStaticIds.has(cardId)) return Promise.resolve(null);
+
+  const existing = inFlightStaticPreloads.get(cardId);
+  if (existing) return existing;
+
+  const staticUrl = `/audio/card-${cardId}.mp3?v=${AUDIO_CACHE_VERSION}`;
+  const p = fetch(staticUrl, { method: 'GET' })
+    .then(async (resp) => {
+      if (!resp.ok) {
+        missingStaticIds.add(cardId);
+        return null;
+      }
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      // In Vite SPA fallback, missing static files can return 200 text/html!
+      if (contentType.includes('text/html')) {
+        missingStaticIds.add(cardId);
+        return null;
+      }
+      const blob = await resp.blob();
+      if (!blob || blob.size < 256) {
+        missingStaticIds.add(cardId);
+        return null;
+      }
+      const objUrl = URL.createObjectURL(blob);
+      objectUrls.add(objUrl);
+      staticBlobUrlCache.set(cardId, objUrl);
+      return objUrl;
+    })
+    .catch(() => null)
+    .finally(() => {
+      inFlightStaticPreloads.delete(cardId);
+    });
+
+  inFlightStaticPreloads.set(cardId, p);
+  return p;
+}
+
+function pumpPreloadQueue(): void {
+  while (activePreloads < MAX_CONCURRENT_PRELOADS && preloadQueue.length > 0) {
+    const task = preloadQueue.shift();
+    if (!task) break;
+    activePreloads += 1;
+
+    void (async () => {
+      try {
+        const staticUrl = await fetchStaticCardMp3(task.cardId);
+        if (!staticUrl && task.warmTts && task.fallbackText) {
+          const chunks = splitIntoChunks(task.fallbackText);
+          if (chunks.length > 0) {
+            const cacheKey = makeCacheKey(task.cardId, chunks.join(' '));
+            if (!getCachedUrls(cacheKey)) {
+              const controller = new AbortController();
+              const blobs = await Promise.all(
+                chunks.map((chunk, i) =>
+                  fetchTtsChunkBlob(`${cacheKey}-c${i}`, chunk, controller.signal),
+                ),
+              );
+              const urls = blobs.map((b) => {
+                const u = URL.createObjectURL(b);
+                objectUrls.add(u);
+                return u;
+              });
+              audioCache[cacheKey] = urls;
+              try {
+                const dataUrls = await Promise.all(blobs.map((b) => blobToDataUrl(b)));
+                writeSessionCache(cacheKey, dataUrls);
+              } catch {
+                // Memory cache already populated
+              }
+            }
+          }
+        }
+      } catch {
+        // Silent preload failure
+      } finally {
+        activePreloads -= 1;
+        pumpPreloadQueue();
+      }
+    })();
+  }
+}
+
+/**
+ * Prefetches `/audio/card-{cardId}.mp3` so tapping Listen starts instantaneously.
+ * Pass `warmTts: true` only for high-priority single cards like «بطاقة اليوم».
+ */
+export function preloadCardAudio(
+  cardId: number,
+  fallbackText?: string,
+  warmTts = false,
+): void {
+  if (typeof window === 'undefined' || !Number.isFinite(cardId)) return;
+  if (staticBlobUrlCache.has(cardId)) return;
+  if (missingStaticIds.has(cardId) && (!warmTts || !fallbackText)) return;
+  if (inFlightStaticPreloads.has(cardId)) return;
+  if (preloadQueue.some((q) => q.cardId === cardId)) return;
+
+  preloadQueue.push({ cardId, fallbackText, warmTts });
+  pumpPreloadQueue();
 }
 
 export function getGlobalTtsAudio(): HTMLAudioElement | null {
@@ -419,18 +576,21 @@ export function initGlobalTtsUnlock(): () => void {
     removeListeners();
 
     try {
+      isUnlockingSilent = true;
       audio.muted = true;
       audio.src = SILENT_AUDIO_DATA_URI;
       const p = audio.play();
       if (p && typeof p.then === 'function') {
         p.then(() => {
           if (!activeOwnerKey) {
+            isUnlockingSilent = false;
             audio.pause();
             audio.currentTime = 0;
             audio.muted = false;
             audio.removeAttribute('src');
           }
         }).catch(() => {
+          isUnlockingSilent = false;
           if (!activeOwnerKey) {
             audio.muted = false;
             audio.removeAttribute('src');
@@ -438,6 +598,7 @@ export function initGlobalTtsUnlock(): () => void {
         });
       }
     } catch {
+      isUnlockingSilent = false;
       audio.muted = false;
     }
   };
@@ -504,9 +665,9 @@ function playUrlsSequentially(
       onToast(TTS_ERROR_MESSAGE);
     };
 
+    isUnlockingSilent = false;
     audio.muted = false;
     audio.volume = 1;
-    isUnlockingSilent = false;
     audio.src = url;
 
     try {
@@ -566,12 +727,11 @@ function playViaChunkedTts(
 
   emitState(ownerKey, true, false, 1, total);
 
-  // Kick off ALL chunk fetches in parallel so chunk 1..N preload while chunk 0 plays!
-  const blobPromises = chunks.map((chunk) =>
-    fetchTtsChunkBlob(chunk, controller.signal),
+  // Fetch all chunks in parallel; chunk 0 is <= 90 chars so it returns fast
+  const blobPromises = chunks.map((chunk, i) =>
+    fetchTtsChunkBlob(`${cacheKey}-c${i}`, chunk, controller.signal),
   );
 
-  // Track resolved object URLs for immediate playback & background base64 conversion
   const playUrls: string[] = new Array(total);
 
   const playChunkAt = async (idx: number) => {
@@ -616,9 +776,9 @@ function playViaChunkedTts(
       onToast(TTS_ERROR_MESSAGE);
     };
 
+    isUnlockingSilent = false;
     audio.muted = false;
     audio.volume = 1;
-    isUnlockingSilent = false;
     audio.src = objUrl;
 
     try {
@@ -640,13 +800,10 @@ function playViaChunkedTts(
     }
   };
 
-  // Start playing chunk 0 as soon as it arrives
   void playChunkAt(0);
 
-  // When all chunks complete, save them in memory + sessionStorage for instant replay
   void Promise.all(blobPromises)
     .then(async (blobs) => {
-      // Populate in-memory cache immediately with object URLs
       const memUrls = blobs.map((blob, i) => {
         if (playUrls[i]) return playUrls[i];
         const url = URL.createObjectURL(blob);
@@ -656,7 +813,6 @@ function playViaChunkedTts(
       });
       audioCache[cacheKey] = memUrls;
 
-      // Persist base64 data URLs to sessionStorage in the background
       try {
         const dataUrls = await Promise.all(blobs.map((b) => blobToDataUrl(b)));
         writeSessionCache(cacheKey, dataUrls);
@@ -665,7 +821,7 @@ function playViaChunkedTts(
       }
     })
     .catch(() => {
-      // Failure is handled by playChunkAt
+      // Handled by playChunkAt
     });
 }
 
@@ -677,7 +833,6 @@ export function playCardAudio(
 ): void {
   audioUnlocked = true;
 
-  // Cancel any previous playback and pending chunk fetches
   stopGlobalTts();
   const sessionId = playbackSessionId;
 
@@ -687,7 +842,38 @@ export function playCardAudio(
     return;
   }
 
-  // Unlock iOS Safari audio element synchronously inside user click handler
+  const tryTtsFallback = () => {
+    if (sessionId !== playbackSessionId) return;
+    if (fallbackText && fallbackText.trim()) {
+      playViaChunkedTts(sessionId, ownerKey, cardId, fallbackText, onToast);
+    } else {
+      stopGlobalTts();
+      onToast(TTS_ERROR_MESSAGE);
+    }
+  };
+
+  // 1. Instant playback if static MP3 was already prefetched into memory
+  const prefetchedStaticUrl = staticBlobUrlCache.get(cardId);
+  if (prefetchedStaticUrl) {
+    playUrlsSequentially(sessionId, ownerKey, [prefetchedStaticUrl], onToast, () => {
+      staticBlobUrlCache.delete(cardId);
+      missingStaticIds.add(cardId);
+      tryTtsFallback();
+    });
+    return;
+  }
+
+  // 2. Direct synchronous static MP3 play for iOS Safari autoplay compliance
+  if (!missingStaticIds.has(cardId)) {
+    const staticUrl = `/audio/card-${cardId}.mp3?v=${AUDIO_CACHE_VERSION}`;
+    playUrlsSequentially(sessionId, ownerKey, [staticUrl], onToast, () => {
+      missingStaticIds.add(cardId);
+      tryTtsFallback();
+    });
+    return;
+  }
+
+  // 3. Static file known missing -> unlock iOS Safari silently while fetching /api/tts
   try {
     isUnlockingSilent = true;
     audio.muted = true;
@@ -703,23 +889,5 @@ export function playCardAudio(
   }
 
   emitState(ownerKey, true, false, 1, 1);
-
-  const tryTtsFallback = () => {
-    if (sessionId !== playbackSessionId) return;
-    if (fallbackText && fallbackText.trim()) {
-      playViaChunkedTts(sessionId, ownerKey, cardId, fallbackText, onToast);
-    } else {
-      stopGlobalTts();
-      onToast(TTS_ERROR_MESSAGE);
-    }
-  };
-
-  // Use known pre-generated ShakirNeural static MP3s immediately (zero 404 probes for other cards!)
-  if (STATIC_AUDIO_IDS.has(cardId)) {
-    const staticUrl = `/audio/card-${cardId}.mp3`;
-    playUrlsSequentially(sessionId, ownerKey, [staticUrl], onToast, tryTtsFallback);
-    return;
-  }
-
   tryTtsFallback();
 }

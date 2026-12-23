@@ -12,7 +12,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { buildAyahAudioUrl } from '../lib/quranAudio';
-import { playCardAudio, stopGlobalTts, subscribeTts } from '../lib/ttsPlayer';
+import { playCardAudio, preloadCardAudio, stopGlobalTts, subscribeTts } from '../lib/ttsPlayer';
 import reflectionsList from '../data/reflections';
 import quranDuasJson from '../data/quranDuas.json';
 import hadithsJson from '../data/hadiths.json';
@@ -165,11 +165,11 @@ export function CardOfTheDay({
         badgeBg: 'bg-[#FAF6F0] dark:bg-[#2A231A]',
         badgeText: 'text-[#8A6530] dark:text-[#E5C185]',
         title: r.title,
-        text: r.verseOrHadith || r.simplification || r.coreIdea,
-        benefit: r.alternativeReflection?.text || r.coreIdea,
+        text: r.coreIdea,
+        benefit: r.simplification,
         action: r.practicalStep,
         source: r.reference || 'تدبر قرآني ونبوي',
-        audioCardId: numId,
+        audioCardId: numId ? 10000 + numId : undefined,
       });
     }
 
@@ -187,6 +187,7 @@ export function CardOfTheDay({
         benefit: a.virtue,
         action: a.action,
         source: a.source,
+        audioCardId: a.id,
       });
     }
 
@@ -241,6 +242,13 @@ export function CardOfTheDay({
     });
     return () => unsub();
   }, []);
+
+  // Preload Card of the Day audio immediately so Listen starts instantaneously
+  useEffect(() => {
+    if (!card || card.type === 'quran_dua' || !card.audioCardId) return;
+    const fullReadText = `${card.title}. ${card.text}. ${card.benefit || ''}. ${card.action || ''}`;
+    preloadCardAudio(card.audioCardId, fullReadText, true);
+  }, [card]);
 
   const toggleFavorite = () => {
     if (!cardKey) return;
