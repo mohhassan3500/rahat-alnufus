@@ -76,6 +76,7 @@ export function useNeuralReader({
         ownerKey,
         type: cardType,
         cardId,
+        preferRecorded: true,
         onToast,
       });
     },
