@@ -16,8 +16,11 @@ const TTS_ERROR_MESSAGE = 'تعذر تشغيل الصوت';
 export const TTS_VOICE = 'ar-EG-ShakirNeural';
 const MAX_CHUNK_CHARS = 90;
 const WATCHDOG_TIMEOUT_MS = 6000;
+const STATIC_AUDIO_WATCHDOG_MS = 3500;
 const SILENT_DATA_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+const missingStaticAudioUrls = new Set<string>();
 
 export type TtsCardType =
   | 'teaching'
@@ -41,8 +44,6 @@ export interface PlayAudioOptions {
   ownerKey?: string;
   type?: TtsCardType;
   cardId?: string | number;
-  /** Play the card's recorded clip in /public/audio first; /api/tts stays the fallback. */
-  preferRecorded?: boolean;
   onToast?: (message: string) => void;
 }
 
@@ -250,22 +251,12 @@ export function stopAudio(): void {
 
 export const stopGlobalTts = stopAudio;
 
-const RECORDED_CLIP_BASE: Partial<Record<TtsCardType, string>> = {
-  teaching: 'teaching',
-  wisdom: 'wisdom',
-  name: 'name',
-  dhikr: 'dhikr',
-  hadith: 'hadith',
-  quran_dua: 'quran_dua',
-  quran_dua_explain: 'quran_dua',
-};
-
 /**
  * ONE shared playback function for all card types (ar-EG-ShakirNeural only).
  *
- * - Cleans text, splits into max 90-char chunks
- * - Synchronously sets audio.src = '/api/tts?text=' + encodeURIComponent(chunk)
- *   and calls audio.play() inside click handler (no fetch/blob/await)
+ * - Checks `/audio/{type}-{cardId}.mp3` (e.g. `/audio/teaching-601.mp3`) first synchronously inside the click handler
+ * - If the static MP3 file does not exist or fails to play, seamlessly falls back to `/api/tts` chunked playback
+ * - Cleans text, splits into max 90-char chunks for `/api/tts`
  * - Clears loading immediately when play() resolves or 'playing' fires
  * - 6-second watchdog timeout clears loading and shows 'تعذر تشغيل الصوت' if audio fails to start
  * - audio.onended advances to next chunk; audio.onerror clears loading and stops immediately
@@ -274,19 +265,21 @@ export function playAudio(text: string, options?: PlayAudioOptions): void {
   const onToast = options?.onToast;
   const ownerKey =
     options?.ownerKey ||
-    (options?.type && options?.cardId ? `${options.type}:${String(options.cardId)}` : 'global');
+    (options?.type && options?.cardId !== undefined
+      ? `${options.type}:${String(options.cardId)}`
+      : 'global');
 
   // Stop any prior playback cleanly
   stopAudio();
 
-  const clipBase =
-    options?.preferRecorded === true && options?.type ? RECORDED_CLIP_BASE[options.type] : undefined;
-  const clipUrl =
-    clipBase && options?.cardId !== undefined && options?.cardId !== null && options?.cardId !== ''
-      ? `/audio/${clipBase}-${String(options.cardId)}.mp3`
+  const chunks = splitIntoChunks(text, MAX_CHUNK_CHARS);
+  const staticUrl =
+    options?.type && options?.cardId !== undefined && options.cardId !== ''
+      ? `/audio/${options.type}-${encodeURIComponent(String(options.cardId))}.mp3`
       : null;
-  let chunks = clipUrl ? [clipUrl] : splitIntoChunks(text, MAX_CHUNK_CHARS);
-  if (chunks.length === 0) {
+
+  const shouldTryStatic = Boolean(staticUrl && !missingStaticAudioUrls.has(staticUrl));
+  if (!shouldTryStatic && chunks.length === 0) {
     onToast?.(TTS_ERROR_MESSAGE);
     return;
   }
@@ -300,17 +293,22 @@ export function playAudio(text: string, options?: PlayAudioOptions): void {
   isAudioUnlocked = true;
 
   const sessionId = ++playbackSessionId;
-  let total = chunks.length;
+  const total = chunks.length;
 
   function playChunk(index: number) {
     if (sessionId !== playbackSessionId || !audio) return;
+    if (chunks.length === 0) {
+      stopAudio();
+      onToast?.(TTS_ERROR_MESSAGE);
+      return;
+    }
     if (index >= chunks.length) {
       stopAudio();
       return;
     }
 
     const chunk = chunks[index];
-    const url = chunk.startsWith('/audio/') ? chunk : `/api/tts?text=${encodeURIComponent(chunk)}`;
+    const url = `/api/tts?text=${encodeURIComponent(chunk)}`;
 
     // Brief initial loading state while connecting
     emitState(ownerKey, true, false, index + 1, total);
@@ -331,23 +329,11 @@ export function playAudio(text: string, options?: PlayAudioOptions): void {
 
     audio.onerror = () => {
       if (sessionId !== playbackSessionId) return;
-      if (chunk.startsWith('/audio/')) {
-        // No recording for this card, or it failed to load: fall back to synthesis.
-        chunks = splitIntoChunks(text, MAX_CHUNK_CHARS);
-        total = chunks.length;
-        if (chunks.length === 0) {
-          stopAudio();
-          onToast?.(TTS_ERROR_MESSAGE);
-          return;
-        }
-        playChunk(0);
-        return;
-      }
       stopAudio();
       onToast?.(TTS_ERROR_MESSAGE);
     };
 
-    // Synchronously set src and call audio.play() inside click handler
+    // Synchronously set src and call audio.play()
     audio.src = url;
     try {
       const playPromise = audio.play();
@@ -376,7 +362,63 @@ export function playAudio(text: string, options?: PlayAudioOptions): void {
     }
   }
 
-  // Synchronously initiate chunk 0
+  if (shouldTryStatic && staticUrl) {
+    let fellBack = false;
+    const fallbackToTts = () => {
+      if (fellBack || sessionId !== playbackSessionId) return;
+      fellBack = true;
+      clearWatchdog();
+      missingStaticAudioUrls.add(staticUrl);
+      playChunk(0);
+    };
+
+    emitState(ownerKey, true, false, 1, 1);
+    clearWatchdog();
+    watchdogTimeoutId = setTimeout(fallbackToTts, STATIC_AUDIO_WATCHDOG_MS);
+
+    audio.onended = () => {
+      if (sessionId !== playbackSessionId || fellBack) return;
+      stopAudio();
+    };
+
+    audio.onplaying = () => {
+      if (sessionId !== playbackSessionId || fellBack) return;
+      clearWatchdog();
+      emitState(ownerKey, false, true, 1, 1);
+    };
+
+    audio.onerror = () => {
+      fallbackToTts();
+    };
+
+    // Synchronously attempt /audio/{type}-{cardId}.mp3 inside user click handler
+    audio.src = staticUrl;
+    try {
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise.then(
+          () => {
+            if (sessionId !== playbackSessionId || fellBack) return;
+            clearWatchdog();
+            emitState(ownerKey, false, true, 1, 1);
+          },
+          (err) => {
+            if (sessionId !== playbackSessionId || fellBack) return;
+            if (err?.name === 'AbortError') return;
+            fallbackToTts();
+          },
+        );
+      } else {
+        clearWatchdog();
+        emitState(ownerKey, false, true, 1, 1);
+      }
+    } catch {
+      fallbackToTts();
+    }
+    return;
+  }
+
+  // Synchronously initiate /api/tts chunk 0
   playChunk(0);
 }
 
