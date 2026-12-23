@@ -12,7 +12,15 @@ import {
   Volume2,
 } from 'lucide-react';
 import { buildAyahAudioUrl } from '../lib/quranAudio';
-import { buildSpokenText, playCardAudio, preloadCardAudio, stopGlobalTts, subscribeTts } from '../lib/ttsPlayer';
+import {
+  buildSpokenText,
+  playAudio,
+  playUnifiedAudio,
+  preloadCardAudio,
+  stopGlobalTts,
+  subscribeTts,
+  TtsCardType,
+} from '../lib/ttsPlayer';
 import reflectionsList from '../data/reflections';
 import quranDuasJson from '../data/quranDuas.json';
 import hadithsJson from '../data/hadiths.json';
@@ -42,7 +50,8 @@ export interface DailyCardData {
   source?: string;
   surah_num?: number;
   ayah_num?: number;
-  audioCardId?: number;
+  ttsType: TtsCardType;
+  rawId: string | number;
 }
 
 const FAVORITES_KEY = 'raha_favorite_cards_v1';
@@ -97,7 +106,8 @@ export function CardOfTheDay({
         source: `${d.surah} (${d.ayah_num})`,
         surah_num: d.surah_num,
         ayah_num: d.ayah_num,
-        audioCardId: 15000 + Number(d.id),
+        ttsType: 'quran_dua_explain',
+        rawId: d.id,
       });
     }
 
@@ -115,7 +125,8 @@ export function CardOfTheDay({
         benefit: h.benefit,
         action: h.action,
         source: h.source,
-        audioCardId: h.id,
+        ttsType: 'hadith',
+        rawId: h.id,
       });
     }
 
@@ -133,7 +144,8 @@ export function CardOfTheDay({
         benefit: w.benefit,
         action: w.action,
         source: w.source,
-        audioCardId: w.id,
+        ttsType: 'wisdom',
+        rawId: w.id,
       });
     }
 
@@ -151,13 +163,13 @@ export function CardOfTheDay({
         benefit: t.benefit,
         action: t.action,
         source: t.source,
-        audioCardId: t.id,
+        ttsType: 'teaching',
+        rawId: t.id,
       });
     }
 
     // 5. Reflections
     for (const r of reflectionsList) {
-      const numId = Number(r.id.replace(/\D/g, '')) || undefined;
       list.push({
         id: `reflection_${r.id}`,
         type: 'reflection',
@@ -170,7 +182,8 @@ export function CardOfTheDay({
         benefit: r.simplification,
         action: r.practicalStep,
         source: r.reference || 'تدبر قرآني ونبوي',
-        audioCardId: numId ? 10000 + numId : undefined,
+        ttsType: 'reflection_explain',
+        rawId: r.id,
       });
     }
 
@@ -188,7 +201,8 @@ export function CardOfTheDay({
         benefit: a.virtue,
         action: a.action,
         source: a.source,
-        audioCardId: a.id,
+        ttsType: 'dhikr',
+        rawId: a.id,
       });
     }
 
@@ -207,7 +221,8 @@ export function CardOfTheDay({
         benefit: n.simplify,
         action: n.action,
         source: n.source,
-        audioCardId: n.id,
+        ttsType: 'name',
+        rawId: n.id,
       });
     }
 
@@ -246,12 +261,12 @@ export function CardOfTheDay({
 
   // Preload Card of the Day audio immediately so Listen starts instantaneously
   useEffect(() => {
-    if (!card || !card.audioCardId) return;
+    if (!card) return;
     const fullReadText =
       card.type === 'quran_dua'
         ? buildSpokenText([card.title, card.benefit, card.action])
         : buildSpokenText([card.title, card.text, card.benefit, card.action]);
-    preloadCardAudio(card.audioCardId, fullReadText, true);
+    preloadCardAudio(card.ttsType, card.rawId, fullReadText, true);
   }, [card]);
 
   const toggleFavorite = () => {
@@ -330,24 +345,27 @@ export function CardOfTheDay({
       return;
     }
 
-    // 2. Card audio or TTS
-    if (card.audioCardId) {
-      onBeforePlayAudio?.();
-      if (quranAudioRef.current) {
-        quranAudioRef.current.pause();
-        setIsPlayingQuran(false);
-      }
-      if (isTtsPlaying) {
-        stopGlobalTts();
-      } else {
-        const fullReadText = buildSpokenText([card.title, card.text, card.benefit, card.action]);
-        playCardAudio(`daily:${card.audioCardId}`, card.audioCardId, fullReadText, onToast);
-      }
+    // 2. Unified TTS playback
+    onBeforePlayAudio?.();
+    if (quranAudioRef.current) {
+      quranAudioRef.current.pause();
+      setIsPlayingQuran(false);
+    }
+    if (isTtsPlaying) {
+      stopGlobalTts();
+    } else {
+      const fullReadText = buildSpokenText([card.title, card.text, card.benefit, card.action]);
+      playAudio(fullReadText, {
+        ownerKey: `daily:${card.ttsType}:${String(card.rawId)}`,
+        type: card.ttsType,
+        cardId: card.rawId,
+        onToast,
+      });
     }
   }, [card, isPlayingQuran, isTtsPlaying, onBeforePlayAudio, onToast]);
 
   const handleToggleExplainPlay = useCallback(() => {
-    if (!card || !card.audioCardId) return;
+    if (!card) return;
     onBeforePlayAudio?.();
     if (quranAudioRef.current) {
       quranAudioRef.current.pause();
@@ -358,7 +376,12 @@ export function CardOfTheDay({
       return;
     }
     const explainText = buildSpokenText([card.title, card.benefit, card.action]);
-    playCardAudio(`daily:${card.audioCardId}`, card.audioCardId, explainText, onToast);
+    playAudio(explainText, {
+      ownerKey: `daily:${card.ttsType}:${String(card.rawId)}`,
+      type: card.ttsType,
+      cardId: card.rawId,
+      onToast,
+    });
   }, [card, isTtsPlaying, onBeforePlayAudio, onToast]);
 
   useEffect(() => {
@@ -384,7 +407,7 @@ export function CardOfTheDay({
 
   if (!card) return null;
 
-  const hasAudio = (card.type === 'quran_dua' && card.surah_num) || !!card.audioCardId;
+  const hasAudio = true;
 
   return (
     <section
@@ -491,7 +514,7 @@ export function CardOfTheDay({
             </button>
           )}
 
-          {card.type === 'quran_dua' && card.audioCardId && (
+          {card.type === 'quran_dua' && (
             <button
               type="button"
               onClick={handleToggleExplainPlay}

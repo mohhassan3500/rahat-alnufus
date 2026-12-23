@@ -58,6 +58,7 @@ export function NamesView({
   stopSignal = 0,
 }: NamesViewProps) {
   const reader = useNeuralReader({
+    cardType: 'name',
     onToast,
     onBeforePlay: onBeforeSpeak,
     stopSignal,
@@ -228,6 +229,7 @@ export function NamesView({
                       chunkIndex={reader.chunkIndex}
                       chunkTotal={reader.chunkTotal}
                       accent="orange"
+                      preloadCardType="name"
                       preloadCardId={item.id}
                       preloadText={buildSpokenText([item.name, item.meaning, item.simplify, item.action])}
                       onPlay={() =>

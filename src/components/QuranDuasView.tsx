@@ -19,12 +19,6 @@ import { useNeuralReader } from '../hooks/useNeuralReader';
 import { buildSpokenText } from '../lib/ttsPlayer';
 import { NeuralReadButtons } from './NeuralReadButtons';
 
-const QURAN_DUA_EXPLAIN_ID_OFFSET = 15000;
-
-function getQuranDuaExplainAudioId(id: number): number {
-  return QURAN_DUA_EXPLAIN_ID_OFFSET + Number(id);
-}
-
 function getQuranDuaExplainText(item: QuranDuaItem): string {
   return buildSpokenText([item.title, item.benefit, item.action]);
 }
@@ -133,6 +127,7 @@ export function QuranDuasView({
   }, [onBeforePlayAudio, stopPlayback]);
 
   const explanationReader = useNeuralReader({
+    cardType: 'quran_dua_explain',
     onToast,
     onBeforePlay: handleBeforeExplanationPlay,
     stopSignal: stopAudioSignal,
@@ -331,7 +326,6 @@ export function QuranDuasView({
                 ? `سورة ${item.surah} · آية ${item.ayah_num}-${item.end_ayah}`
                 : `سورة ${item.surah} · آية ${item.ayah_num}`;
             const hasSequence = Boolean(item.end_ayah && item.end_ayah > item.ayah_num);
-            const explainId = getQuranDuaExplainAudioId(item.id);
             const explainText = getQuranDuaExplainText(item);
 
             return (
@@ -500,16 +494,17 @@ export function QuranDuasView({
                     )}
 
                     <NeuralReadButtons
-                      isActive={explanationReader.activeId === explainId}
+                      isActive={explanationReader.activeId === item.id}
                       isLoading={explanationReader.isLoading}
                       isPlaying={explanationReader.isPlaying}
                       chunkIndex={explanationReader.chunkIndex}
                       chunkTotal={explanationReader.chunkTotal}
                       accent="orange"
                       idleLabel="استمع للشرح"
-                      preloadCardId={explainId}
+                      preloadCardType="quran_dua_explain"
+                      preloadCardId={item.id}
                       preloadText={explainText}
-                      onPlay={() => explanationReader.togglePlay(explainId, explainText)}
+                      onPlay={() => explanationReader.togglePlay(item.id, explainText)}
                       onStop={explanationReader.stop}
                     />
                   </div>

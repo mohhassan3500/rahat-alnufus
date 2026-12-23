@@ -125,6 +125,7 @@ export function AdhkarView({
   stopSignal = 0,
 }: AdhkarViewProps) {
   const reader = useNeuralReader({
+    cardType: 'dhikr',
     onToast,
     onBeforePlay: onBeforeSpeak,
     stopSignal,
@@ -513,6 +514,7 @@ export function AdhkarView({
                       chunkIndex={reader.chunkIndex}
                       chunkTotal={reader.chunkTotal}
                       accent="orange"
+                      preloadCardType="dhikr"
                       preloadCardId={item.id}
                       preloadText={buildSpokenText([item.title, item.text, item.virtue, item.action])}
                       onPlay={() =>

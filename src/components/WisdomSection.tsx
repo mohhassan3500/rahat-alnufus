@@ -59,6 +59,7 @@ export function WisdomSection({
   stopSignal = 0,
 }: WisdomSectionProps) {
   const reader = useNeuralReader({
+    cardType: 'wisdom',
     onToast,
     onBeforePlay: onBeforeSpeak,
     stopSignal,
@@ -225,6 +226,7 @@ export function WisdomSection({
                     chunkIndex={reader.chunkIndex}
                     chunkTotal={reader.chunkTotal}
                     accent="purple"
+                    preloadCardType="wisdom"
                     preloadCardId={item.id}
                     preloadText={buildSpokenText([item.title, item.text, item.benefit, item.action])}
                     onPlay={() =>

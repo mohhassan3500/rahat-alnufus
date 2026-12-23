@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Loader2, Square, Volume2 } from 'lucide-react';
-import { preloadCardAudio } from '../lib/ttsPlayer';
+import { preloadCardAudio, TtsCardType } from '../lib/ttsPlayer';
 
 interface NeuralReadButtonsProps {
   isActive: boolean;
@@ -12,7 +12,8 @@ interface NeuralReadButtonsProps {
   onStop: () => void;
   accent?: 'orange' | 'purple' | 'indigo';
   idleLabel?: string;
-  preloadCardId?: number;
+  preloadCardType?: TtsCardType;
+  preloadCardId?: string | number;
   preloadText?: string;
 }
 
@@ -56,23 +57,24 @@ export function NeuralReadButtons({
   onStop,
   accent = 'purple',
   idleLabel = 'استمع للقراءة',
+  preloadCardType,
   preloadCardId,
   preloadText,
 }: NeuralReadButtonsProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (preloadCardId === undefined || !Number.isFinite(preloadCardId)) return;
+    if (!preloadCardType || preloadCardId === undefined || preloadCardId === '') return;
     const node = containerRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') {
-      preloadCardAudio(preloadCardId, preloadText, false);
+      preloadCardAudio(preloadCardType, preloadCardId, preloadText, false);
       return;
     }
 
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          preloadCardAudio(preloadCardId, preloadText, false);
+          preloadCardAudio(preloadCardType, preloadCardId, preloadText, false);
           observer.disconnect();
         }
       },
@@ -81,7 +83,7 @@ export function NeuralReadButtons({
 
     observer.observe(node);
     return () => observer.disconnect();
-  }, [preloadCardId, preloadText]);
+  }, [preloadCardType, preloadCardId, preloadText]);
 
   const styles = ACCENT_MAP[accent];
   const loadingThis = isActive && isLoading;

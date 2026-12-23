@@ -1,31 +1,37 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   getActiveTtsOwnerKey,
-  playCardAudio,
+  playAudio,
+  playUnifiedAudio,
   stopGlobalTts,
   subscribeTts,
+  TtsCardType,
   TtsState,
 } from '../lib/ttsPlayer';
 
 interface UseNeuralReaderOptions {
+  cardType: TtsCardType;
   onToast: (message: string) => void;
   onBeforePlay?: () => void;
   stopSignal?: number;
 }
 
-const OWNER_PREFIX = 'card:';
-
-function parseCardId(ownerKey: string | null): number | null {
-  if (!ownerKey || !ownerKey.startsWith(OWNER_PREFIX)) return null;
-  const num = Number(ownerKey.slice(OWNER_PREFIX.length));
-  return Number.isFinite(num) ? num : null;
+function parseCardIdForType(ownerKey: string | null, cardType: TtsCardType): string | number | null {
+  const prefix = `${cardType}:`;
+  if (!ownerKey || !ownerKey.startsWith(prefix)) return null;
+  const raw = ownerKey.slice(prefix.length);
+  if (!raw) return null;
+  const asNum = Number(raw);
+  return Number.isFinite(asNum) && String(asNum) === raw ? asNum : raw;
 }
 
 export function useNeuralReader({
+  cardType,
   onToast,
   onBeforePlay,
   stopSignal = 0,
 }: UseNeuralReaderOptions) {
+  const ownerPrefix = `${cardType}:`;
   const [state, setState] = useState<TtsState>(() => ({
     ownerKey: getActiveTtsOwnerKey(),
     isLoading: false,
@@ -40,11 +46,11 @@ export function useNeuralReader({
     });
     return () => {
       unsubscribe();
-      if (getActiveTtsOwnerKey()?.startsWith(OWNER_PREFIX)) {
+      if (getActiveTtsOwnerKey()?.startsWith(ownerPrefix)) {
         stopGlobalTts();
       }
     };
-  }, []);
+  }, [ownerPrefix]);
 
   useEffect(() => {
     if (stopSignal > 0) {
@@ -57,22 +63,27 @@ export function useNeuralReader({
   }, []);
 
   const togglePlay = useCallback(
-    (cardId: number, rawText: string) => {
-      const ownerKey = `${OWNER_PREFIX}${cardId}`;
+    (cardId: string | number, rawText: string) => {
+      const ownerKey = `${ownerPrefix}${String(cardId)}`;
       if (state.ownerKey === ownerKey && (state.isLoading || state.isPlaying)) {
         stopGlobalTts();
         return;
       }
 
       onBeforePlay?.();
-      // Synchronous audio.play() inside click handler for iOS Safari
-      playCardAudio(ownerKey, cardId, rawText, onToast);
+      // Synchronous audio.play() unlock inside user click handler for iOS Safari
+      playAudio(rawText, {
+        ownerKey,
+        type: cardType,
+        cardId,
+        onToast,
+      });
     },
-    [onBeforePlay, onToast, state.isLoading, state.isPlaying, state.ownerKey],
+    [cardType, onBeforePlay, onToast, ownerPrefix, state.isLoading, state.isPlaying, state.ownerKey],
   );
 
   return {
-    activeId: parseCardId(state.ownerKey),
+    activeId: parseCardIdForType(state.ownerKey, cardType),
     isLoading: state.isLoading,
     isPlaying: state.isPlaying,
     chunkIndex: state.chunkIndex,

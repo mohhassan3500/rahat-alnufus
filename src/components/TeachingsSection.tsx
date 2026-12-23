@@ -36,6 +36,7 @@ export function TeachingsSection({
   stopSignal = 0,
 }: TeachingsSectionProps) {
   const reader = useNeuralReader({
+    cardType: 'teaching',
     onToast,
     onBeforePlay: onBeforeSpeak,
     stopSignal,
@@ -132,6 +133,7 @@ export function TeachingsSection({
                   chunkIndex={reader.chunkIndex}
                   chunkTotal={reader.chunkTotal}
                   accent="indigo"
+                  preloadCardType="teaching"
                   preloadCardId={item.id}
                   preloadText={buildSpokenText([item.title, item.text, item.benefit, item.action])}
                   onPlay={() =>

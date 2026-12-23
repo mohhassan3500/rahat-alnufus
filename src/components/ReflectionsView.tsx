@@ -35,18 +35,6 @@ import { useNeuralReader } from '../hooks/useNeuralReader';
 import { buildSpokenText } from '../lib/ttsPlayer';
 import { NeuralReadButtons } from './NeuralReadButtons';
 
-function getReflectionAudioId(item: ReflectionItem): number {
-  const match = item.id.match(/(\d+)$/);
-  if (!item.isCustom && match) {
-    return 10000 + Number(match[1]);
-  }
-  let hash = 5381;
-  for (let i = 0; i < item.id.length; i++) {
-    hash = ((hash << 5) + hash + item.id.charCodeAt(i)) | 0;
-  }
-  return 20000 + (Math.abs(hash) % 900000);
-}
-
 interface ReflectionsViewProps {
   onBackHome: () => void;
   onToast: (message: string) => void;
@@ -141,6 +129,7 @@ export function ReflectionsView({
   }, [onBeforePlayAudio, stopRecitation]);
 
   const explanationReader = useNeuralReader({
+    cardType: 'reflection_explain',
     onToast,
     onBeforePlay: handleBeforeExplanationPlay,
     stopSignal: stopAudioSignal,
@@ -769,18 +758,19 @@ export function ReflectionsView({
                 <div className="pt-2 border-t border-[#EFE6D8] dark:border-[#30281F] flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap">
                     <NeuralReadButtons
-                      isActive={explanationReader.activeId === getReflectionAudioId(item)}
+                      isActive={explanationReader.activeId === item.id}
                       isLoading={explanationReader.isLoading}
                       isPlaying={explanationReader.isPlaying}
                       chunkIndex={explanationReader.chunkIndex}
                       chunkTotal={explanationReader.chunkTotal}
                       accent="orange"
                       idleLabel="استمع للشرح"
-                      preloadCardId={getReflectionAudioId(item)}
+                      preloadCardType="reflection_explain"
+                      preloadCardId={item.id}
                       preloadText={buildSpokenText([item.title, item.coreIdea, item.simplification, item.practicalStep])}
                       onPlay={() =>
                         explanationReader.togglePlay(
-                          getReflectionAudioId(item),
+                          item.id,
                           buildSpokenText([item.title, item.coreIdea, item.simplification, item.practicalStep]),
                         )
                       }

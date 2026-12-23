@@ -19,7 +19,14 @@ import {
 import { Category, CATEGORY_THEMES, MediaItem } from '../types/media';
 import { formatDuration } from '../lib/storage';
 import { buildAyahAudioUrl } from '../lib/quranAudio';
-import { buildSpokenText, playCardAudio, stopGlobalTts, subscribeTts } from '../lib/ttsPlayer';
+import {
+  buildSpokenText,
+  playAudio,
+  playUnifiedAudio,
+  stopGlobalTts,
+  subscribeTts,
+  TtsCardType,
+} from '../lib/ttsPlayer';
 import reflectionsList from '../data/reflections';
 import quranDuasJson from '../data/quranDuas.json';
 import hadithsJson from '../data/hadiths.json';
@@ -41,8 +48,9 @@ export interface WrittenSearchItem {
   benefit?: string;
   action?: string;
   source?: string;
-  audioCardId?: number;
-  explainAudioCardId?: number;
+  rawId?: string | number;
+  ttsType?: TtsCardType;
+  explainTtsType?: TtsCardType;
   surah_num?: number;
   ayah_num?: number;
 }
@@ -120,7 +128,8 @@ export function GlobalSearchResults({
         benefit: d.benefit,
         action: d.action,
         source: `${d.surah} (${d.ayah_num})`,
-        explainAudioCardId: 15000 + Number(d.id),
+        rawId: d.id,
+        explainTtsType: 'quran_dua_explain',
         surah_num: d.surah_num,
         ayah_num: d.ayah_num,
       });
@@ -140,7 +149,8 @@ export function GlobalSearchResults({
         benefit: h.benefit,
         action: h.action,
         source: h.source,
-        audioCardId: h.id,
+        rawId: h.id,
+        ttsType: 'hadith',
       });
     }
 
@@ -158,7 +168,8 @@ export function GlobalSearchResults({
         benefit: w.benefit,
         action: w.action,
         source: w.source,
-        audioCardId: w.id,
+        rawId: w.id,
+        ttsType: 'wisdom',
       });
     }
 
@@ -176,7 +187,8 @@ export function GlobalSearchResults({
         benefit: t.benefit,
         action: t.action,
         source: t.source,
-        audioCardId: t.id,
+        rawId: t.id,
+        ttsType: 'teaching',
       });
     }
 
@@ -194,7 +206,8 @@ export function GlobalSearchResults({
         benefit: a.virtue,
         action: a.action,
         source: a.source,
-        audioCardId: a.id,
+        rawId: a.id,
+        ttsType: 'dhikr',
       });
     }
 
@@ -213,7 +226,8 @@ export function GlobalSearchResults({
         benefit: n.simplify,
         action: n.action,
         source: n.source,
-        audioCardId: n.id,
+        rawId: n.id,
+        ttsType: 'name',
       });
     }
 
@@ -231,13 +245,13 @@ export function GlobalSearchResults({
         benefit: e.benefit,
         action: e.action,
         source: e.source,
-        audioCardId: e.id,
+        rawId: e.id,
+        ttsType: 'ritha',
       });
     }
 
     // Reflections
     for (const r of reflectionsList) {
-      const numId = Number(r.id.replace(/\D/g, '')) || undefined;
       list.push({
         id: `r_${r.id}`,
         sectionId: 'reflections',
@@ -250,7 +264,8 @@ export function GlobalSearchResults({
         benefit: r.simplification,
         action: r.practicalStep,
         source: r.reference || 'تدبر قرآني ونبوي',
-        audioCardId: numId ? 10000 + numId : undefined,
+        rawId: r.id,
+        ttsType: 'reflection_explain',
       });
     }
 
@@ -347,19 +362,24 @@ export function GlobalSearchResults({
       return;
     }
 
-    if (item.audioCardId) {
+    if (item.ttsType && item.rawId !== undefined) {
       if (quranAudioRef.current) {
         quranAudioRef.current.pause();
       }
       const readText = buildSpokenText([item.title, item.text, item.benefit, item.action]);
-      playCardAudio(`search:${item.audioCardId}`, item.audioCardId, readText, onToast);
+      playAudio(readText, {
+        ownerKey: `search:${item.ttsType}:${String(item.rawId)}`,
+        type: item.ttsType,
+        cardId: item.rawId,
+        onToast,
+      });
       setActiveWrittenId(item.id);
       setIsWrittenPlaying(true);
     }
   };
 
   const handleToggleExplainAudio = (item: WrittenSearchItem) => {
-    if (!item.explainAudioCardId) return;
+    if (!item.explainTtsType || item.rawId === undefined) return;
     const explainKey = `explain:${item.id}`;
     if (activeWrittenId === explainKey && isWrittenPlaying) {
       stopGlobalTts();
@@ -373,7 +393,12 @@ export function GlobalSearchResults({
       quranAudioRef.current.pause();
     }
     const readText = buildSpokenText([item.title, item.benefit, item.action]);
-    playCardAudio(`search:${item.explainAudioCardId}`, item.explainAudioCardId, readText, onToast);
+    playAudio(readText, {
+      ownerKey: `search:${item.explainTtsType}:${String(item.rawId)}`,
+      type: item.explainTtsType,
+      cardId: item.rawId,
+      onToast,
+    });
     setActiveWrittenId(explainKey);
     setIsWrittenPlaying(true);
   };
@@ -405,7 +430,7 @@ export function GlobalSearchResults({
           {/* Written Cards Matches */}
           {writtenMatches.map((item) => {
             const isPlayingThis = activeWrittenId === item.id && isWrittenPlaying;
-            const hasAudio = (item.surah_num && item.ayah_num) || !!item.audioCardId;
+            const hasAudio = Boolean(item.surah_num && item.ayah_num) || Boolean(item.ttsType && item.rawId !== undefined);
 
             return (
               <div
@@ -467,7 +492,7 @@ export function GlobalSearchResults({
                     </button>
                   )}
 
-                  {item.explainAudioCardId && (
+                  {item.explainTtsType && item.rawId !== undefined && (
                     <button
                       type="button"
                       onClick={() => handleToggleExplainAudio(item)}

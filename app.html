@@ -19,15 +19,15 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="app-version" content="2026.12.23.v8" />
+    <meta name="app-version" content="2026.12.23.v13" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
     <meta name="apple-mobile-web-app-title" content="راحة النفوس" />
-    <link rel="manifest" href="/manifest.json?v=8" />
-    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=8" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=8" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=8" />
+    <link rel="manifest" href="/manifest.json?v=13" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=13" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=13" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=13" />
     <script>
       try {
         if (localStorage.getItem('raha_theme_mode') === 'dark') {
@@ -35,8 +35,8 @@
         }
       } catch (e) {}
       try {
-        var APP_VERSION = '2026.12.23.v8';
-        var CURRENT_TTS_KEY = 'raha_tts_cache_v8';
+        var APP_VERSION = '2026.12.23.v13';
+        var CURRENT_TTS_KEY = 'raha_tts_cache_v13';
         var purgeOldAudioKeys = function (store) {
           if (!store) return;
           for (var i = store.length - 1; i >= 0; i--) {
@@ -49,19 +49,19 @@
         };
         purgeOldAudioKeys(window.localStorage);
         purgeOldAudioKeys(window.sessionStorage);
+        if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+          navigator.serviceWorker.getRegistrations().then(function (regs) {
+            regs.forEach(function (reg) {
+              reg.unregister();
+            });
+          }).catch(function () {});
+        }
         if (window.localStorage.getItem('raha_app_version') !== APP_VERSION) {
           window.localStorage.setItem('raha_app_version', APP_VERSION);
           if ('caches' in window && window.caches && window.caches.keys) {
             window.caches.keys().then(function (names) {
               names.forEach(function (name) {
                 window.caches.delete(name);
-              });
-            }).catch(function () {});
-          }
-          if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
-            navigator.serviceWorker.getRegistrations().then(function (regs) {
-              regs.forEach(function (reg) {
-                reg.unregister();
               });
             }).catch(function () {});
           }
@@ -21218,41 +21218,48 @@ function getReflectionAyahAudio(item) {
 	};
 }
 // src/lib/ttsPlayer.ts
+/**
+* Single shared audio player for all card sections.
+* Plays Egyptian male neural voice (ar-EG-ShakirNeural) via /api/tts.
+*
+* Characteristics:
+* - Cleans Arabic text & strips tashkeel/diacritics/symbols
+* - Splits into max 55-char chunks at word/punctuation boundaries
+* - Unlocks audio element synchronously on click for iOS Safari
+* - Fetches /api/tts as Blob -> URL.createObjectURL(blob) to avoid Safari Range request errors
+* - Preloads the next chunk Blob while playing current chunk for gapless playback
+* - Shows "تعذر تشغيل الصوت" ONLY on real fetch/network error (never on pause/switch/abort)
+* - Watchdog clears loading state after 8s max
+* - Stop button immediately pauses audio, clears watchdog timeout, revokes blob URLs, and resets state
+*/
 var TTS_ERROR_MESSAGE = "تعذر تشغيل الصوت";
-var AUDIO_CACHE_VERSION = "8";
-var TTS_FETCH_TIMEOUT_MS = 8e3;
-var FIRST_CHUNK_MAX_CHARS = 90;
-var MAX_CHUNK_CHARS = 450;
-var SESSION_CACHE_KEY = "raha_tts_cache_v8";
-var LEGACY_AUDIO_CACHE_KEYS = [
-	"raha_tts_cache_v1",
-	"raha_tts_cache_v2",
-	"raha_tts_cache_v3",
-	"raha_tts_cache_v4",
-	"raha_tts_cache_v5",
-	"raha_tts_cache_v6",
-	"raha_tts_cache_v7"
-];
-var MAX_SESSION_CACHE_ENTRIES = 24;
-var MAX_CONCURRENT_PRELOADS = 2;
-var SILENT_AUDIO_DATA_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
-var audioCache = {};
-var preloadQueue = [];
-var inFlightPreloadKeys = /* @__PURE__ */ new Set();
-var activePreloads = 0;
-var objectUrls = /* @__PURE__ */ new Set();
-var cachedAudio = null;
-var audioUnlocked = false;
-var unlockBound = false;
+var MAX_CHUNK_CHARS = 55;
+var WATCHDOG_TIMEOUT_MS = 8e3;
+var SILENT_DATA_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+var globalAudio = null;
 var activeOwnerKey = null;
 var activeChunkIndex = 0;
 var activeChunkTotal = 0;
 var playbackSessionId = 0;
+var watchdogTimeoutId = null;
 var activeAbortController = null;
-var isUnlockingSilent = false;
-var onChunkEndedHandler = null;
-var onChunkErrorHandler = null;
+var activeBlobUrls = [];
+var blobCache = /* @__PURE__ */ new Map();
+var isAudioUnlocked = false;
 var stateListeners = /* @__PURE__ */ new Set();
+function clearWatchdog() {
+	if (watchdogTimeoutId !== null) {
+		clearTimeout(watchdogTimeoutId);
+		watchdogTimeoutId = null;
+	}
+}
+function startWatchdog(onToast) {
+	clearWatchdog();
+	watchdogTimeoutId = setTimeout(() => {
+		stopAudio();
+		onToast?.(TTS_ERROR_MESSAGE);
+	}, WATCHDOG_TIMEOUT_MS);
+}
 function emitState(ownerKey, isLoading, isPlaying, chunkIndex = activeChunkIndex, chunkTotal = activeChunkTotal) {
 	activeOwnerKey = ownerKey;
 	activeChunkIndex = ownerKey ? chunkIndex : 0;
@@ -21274,548 +21281,243 @@ function subscribeTts(listener) {
 		stateListeners.delete(listener);
 	};
 }
-/**
-* Cleans Arabic narration text before speaking:
-* - Replaces newlines with ". "
-* - Removes list numbers ("1.", "2.", "1-", "١.", "١-")
-* - Removes emojis, brackets, diacritics, and excessive symbols
-*/
-function cleanTextForTts(raw) {
-	return String(raw || "").replace(/ﷺ/g, "صلى الله عليه وسلم").replace(/ﷻ/g, "جل جلاله").replace(/\r\n?/g, "\n").replace(/(?:^|\n)\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, "\n").replace(/\n+/g, ". ").replace(/([.،؛:!?؟])\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, "$1 ").replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, " ").replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/&/g, " و ").replace(/[()[\]{}<>«»""“”‘’'"•▪︎▸▹►…—–_~`^*#|\\/+=@]/g, " ").replace(/\s*([.,،؛:!?؟])\s*/g, "$1 ").replace(/([.,،؛:!?؟])(?:\s*[.,،؛:!?؟])+/g, "$1 ").replace(/\s+/g, " ").replace(/^[.,،؛:\s]+|[.,،؛:\s]+$/g, "").trim();
+function getActiveTtsOwnerKey() {
+	return activeOwnerKey;
+}
+function getGlobalAudio() {
+	if (typeof window === "undefined" || typeof Audio === "undefined") return null;
+	if (!globalAudio) {
+		globalAudio = new Audio();
+		globalAudio.preload = "auto";
+		try {
+			globalAudio.setAttribute("playsinline", "true");
+			globalAudio.webkitPlaysInline = true;
+		} catch {}
+	}
+	return globalAudio;
+}
+function unlockAudioSynchronously(audio) {
+	try {
+		audio.src = SILENT_DATA_URI;
+		const promise = audio.play();
+		if (promise && typeof promise.catch === "function") promise.catch(() => {});
+		isAudioUnlocked = true;
+	} catch {}
+}
+function revokeAllBlobUrls() {
+	while (activeBlobUrls.length > 0) {
+		const url = activeBlobUrls.pop();
+		if (url) try {
+			URL.revokeObjectURL(url);
+		} catch {}
+	}
 }
 /**
-* Builds canonical spoken narration string from ordered card fields.
+* Cleans Arabic text and strips tashkeel/diacritics/symbols to optimize TTS synthesis:
+* - Replaces `ﷺ` with `صلى الله عليه وسلم` and `ﷻ` with `جل جلاله`
+* - Strips all Arabic tashkeel/diacritics (\u064B-\u065F, \u0670, \u0640, \u06D6-\u06ED)
+* - Removes list numbers ("1.", "2-", "1)", "١.", "١-"), emojis, brackets, asterisks, English letters
+* - Replaces newlines with ". " and collapses multiple spaces
+*/
+function cleanTextForTts(raw) {
+	return String(raw || "").replace(/ﷺ/g, "صلى الله عليه وسلم").replace(/ﷻ/g, "جل جلاله").replace(/\uFFFD/g, "، ").replace(/…/g, "، ").replace(/[\u064B-\u065F\u0670\u0640\u06D6-\u06ED]/g, "").replace(/(?:^|\n)\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, " ").replace(/\r?\n+/g, ". ").replace(/([.،؛:!?؟])\s*(?:\d+|[٠-٩]+)\s*[.\-)\]:]+\s*/g, "$1 ").replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, " ").replace(/[A-Za-z]+/g, " ").replace(/&/g, " و ").replace(/[()[\]{}<>«»""“”‘’'"•▪︎▸▹►—–_~`^*#|\\/+=@$%]/g, " ").replace(/\s*([.,،؛:!?؟])\s*/g, "$1 ").replace(/([.,،؛:!?؟])(?:\s*[.,،؛:!?؟])+/g, "$1 ").replace(/\s+/g, " ").replace(/^[.,،؛:\s]+|[.,،؛:\s]+$/g, "").trim();
+}
+/**
+* Builds canonical spoken narration text from ordered card fields.
 */
 function buildSpokenText(parts) {
 	return cleanTextForTts(parts.map((part) => part ? cleanTextForTts(part) : "").filter(Boolean).join(". "));
 }
-function hashText(str) {
-	let h = 5381;
-	for (let i = 0; i < str.length; i++) h = (h << 5) + h + str.charCodeAt(i) | 0;
-	return (h >>> 0).toString(36);
-}
-function makeCacheKey(cardId, cleanedText) {
-	return `${cardId}:${hashText(cleanedText)}`;
-}
-function takePrefixChunk(text, maxLen) {
-	if (text.length <= maxLen) return {
-		head: text,
-		tail: ""
-	};
-	const window = text.slice(0, maxLen);
-	const sentenceMatch = Math.max(window.lastIndexOf(". "), window.lastIndexOf("! "), window.lastIndexOf("؟ "), window.lastIndexOf("؛ "));
-	if (sentenceMatch >= 8) return {
-		head: text.slice(0, sentenceMatch + 1).trim(),
-		tail: text.slice(sentenceMatch + 1).trim()
-	};
-	const commaMatch = Math.max(window.lastIndexOf("، "), window.lastIndexOf(", "));
-	if (commaMatch >= 16) return {
-		head: text.slice(0, commaMatch + 1).trim(),
-		tail: text.slice(commaMatch + 1).trim()
-	};
-	const spaceMatch = window.lastIndexOf(" ");
-	if (spaceMatch >= 12) return {
-		head: text.slice(0, spaceMatch).trim(),
-		tail: text.slice(spaceMatch).trim()
-	};
-	return {
-		head: window.trim(),
-		tail: text.slice(maxLen).trim()
-	};
-}
-function splitLongSegment(segment, maxLen) {
-	const parts = [];
-	const clauses = segment.split(/(?<=[،,;])\s+/);
-	let current = "";
-	for (const clause of clauses) {
-		if (!clause) continue;
-		if ((current + " " + clause).trim().length <= maxLen) {
-			current = current ? `${current} ${clause}` : clause;
-			continue;
-		}
-		if (current) {
-			parts.push(current.trim());
-			current = "";
-		}
-		if (clause.length <= maxLen) current = clause;
-		else for (const word of clause.split(/\s+/)) {
-			if (!word) continue;
-			if ((current + " " + word).trim().length <= maxLen) current = current ? `${current} ${word}` : word;
-			else {
-				if (current) parts.push(current.trim());
-				current = word.slice(0, maxLen);
-			}
-		}
-	}
-	if (current.trim()) parts.push(current.trim());
-	return parts;
-}
 /**
-* Keeps the first chunk short (<= 90 chars) for fast time-to-first-audio on /api/tts,
-* then packs remaining text into at most 2 more chunks (<= 450 chars each).
+* Splits text into chunks of max 55 characters each at word/punctuation boundaries.
 */
-function splitIntoChunks(text) {
+function splitIntoChunks(text, maxLen = MAX_CHUNK_CHARS) {
 	const cleaned = cleanTextForTts(text);
 	if (!cleaned) return [];
-	if (cleaned.length <= FIRST_CHUNK_MAX_CHARS) return [cleaned];
-	const { head, tail } = takePrefixChunk(cleaned, FIRST_CHUNK_MAX_CHARS);
-	if (!tail) return [head];
-	const sentences = tail.split(/(?<=[.!؟؛])\s+/).filter(Boolean);
-	const restPacked = [];
+	if (cleaned.length <= maxLen) return [cleaned];
+	const tokens = cleaned.split(/(?<=[.!?؛،])\s+/).filter(Boolean);
+	const chunks = [];
 	let current = "";
-	for (const sentence of sentences) {
-		if (sentence.length > MAX_CHUNK_CHARS) {
+	for (const token of tokens) {
+		if (token.length > maxLen) {
 			if (current) {
-				restPacked.push(current.trim());
+				chunks.push(current.trim());
 				current = "";
 			}
-			restPacked.push(...splitLongSegment(sentence, MAX_CHUNK_CHARS));
+			const words = token.split(/\s+/).filter(Boolean);
+			for (const word of words) if ((current ? `${current} ${word}` : word).length <= maxLen) current = current ? `${current} ${word}` : word;
+			else {
+				if (current) chunks.push(current.trim());
+				current = word;
+			}
 			continue;
 		}
-		if ((current + " " + sentence).trim().length <= MAX_CHUNK_CHARS) current = current ? `${current} ${sentence}` : sentence;
+		if ((current ? `${current} ${token}` : token).length <= maxLen) current = current ? `${current} ${token}` : token;
 		else {
-			if (current) restPacked.push(current.trim());
-			current = sentence;
+			if (current) chunks.push(current.trim());
+			current = token;
 		}
 	}
-	if (current.trim()) restPacked.push(current.trim());
-	if (restPacked.length <= 2) return [head, ...restPacked].filter(Boolean);
-	const limitedRest = restPacked.slice(0, 1);
-	const overflow = restPacked.slice(1).join(" ").slice(0, MAX_CHUNK_CHARS).trim();
-	return [
-		head,
-		...limitedRest,
-		overflow
-	].filter(Boolean);
+	if (current.trim()) chunks.push(current.trim());
+	return chunks.filter(Boolean);
 }
-var legacyCachePurged = false;
-function purgeLegacySessionCaches() {
-	if (legacyCachePurged || typeof window === "undefined") return;
-	legacyCachePurged = true;
-	const stores = [window.sessionStorage, window.localStorage];
-	for (const store of stores) {
-		if (!store) continue;
-		try {
-			for (const key of LEGACY_AUDIO_CACHE_KEYS) store.removeItem(key);
-			for (let i = store.length - 1; i >= 0; i--) {
-				const key = store.key(i);
-				if (!key || key === SESSION_CACHE_KEY) continue;
-				if (/^(raha_tts_|audio_?cache|tts_?cache)/i.test(key)) store.removeItem(key);
-			}
-		} catch {}
-	}
-}
-function readSessionCache() {
-	if (typeof window === "undefined") return {};
-	purgeLegacySessionCaches();
-	try {
-		const raw = window.sessionStorage.getItem(SESSION_CACHE_KEY);
-		if (!raw) return {};
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === "object" ? parsed : {};
-	} catch {
-		return {};
-	}
-}
-function writeSessionCache(cacheKey, dataUrls) {
-	if (typeof window === "undefined") return;
-	try {
-		const store = readSessionCache();
-		store[cacheKey] = {
-			chunks: dataUrls,
-			ts: Date.now()
-		};
-		const entries = Object.entries(store).sort((a, b) => (a[1]?.ts ?? 0) - (b[1]?.ts ?? 0));
-		while (entries.length > MAX_SESSION_CACHE_ENTRIES) {
-			const oldest = entries.shift();
-			if (oldest) delete store[oldest[0]];
-		}
-		try {
-			window.sessionStorage.setItem(SESSION_CACHE_KEY, JSON.stringify(store));
-		} catch {
-			const trimmedEntries = entries.slice(-6);
-			const trimmed = {};
-			for (const [k, v] of trimmedEntries) trimmed[k] = v;
-			try {
-				window.sessionStorage.setItem(SESSION_CACHE_KEY, JSON.stringify(trimmed));
-			} catch {}
-		}
-	} catch {}
-}
-function getCachedUrls(cacheKey) {
-	const mem = audioCache[cacheKey];
-	if (mem && mem.length > 0) return mem;
-	const hit = readSessionCache()[cacheKey];
-	if (hit && Array.isArray(hit.chunks) && hit.chunks.length > 0) {
-		audioCache[cacheKey] = hit.chunks;
-		return hit.chunks;
-	}
-	return null;
-}
-function blobToDataUrl(blob) {
-	return new Promise((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onloadend = () => {
-			if (typeof reader.result === "string") resolve(reader.result);
-			else reject(/* @__PURE__ */ new Error("Failed to read blob"));
-		};
-		reader.onerror = () => reject(reader.error || /* @__PURE__ */ new Error("FileReader error"));
-		reader.readAsDataURL(blob);
+async function fetchChunkBlob(chunkText, signal) {
+	const key = chunkText.trim();
+	const cached = blobCache.get(key);
+	if (cached) return cached;
+	const promise = (async () => {
+		const url = `/api/tts?text=${encodeURIComponent(chunkText)}`;
+		const response = await fetch(url, {
+			signal,
+			cache: "default"
+		});
+		if (!response.ok) throw new Error(`TTS server responded with ${response.status}`);
+		const blob = await response.blob();
+		if (!blob || blob.size < 64) throw new Error("Invalid audio blob received");
+		return blob;
+	})();
+	blobCache.set(key, promise);
+	promise.catch(() => {
+		blobCache.delete(key);
 	});
-}
-async function fetchTtsChunkBlob(cacheId, text, signal) {
-	const url = `/api/tts?v=${AUDIO_CACHE_VERSION}&id=${encodeURIComponent(cacheId)}&text=${encodeURIComponent(text)}`;
-	let lastError = null;
-	for (let attempt = 1; attempt <= 2; attempt++) {
-		if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-		const controller = new AbortController();
-		const onParentAbort = () => controller.abort();
-		signal.addEventListener("abort", onParentAbort, { once: true });
-		const timeoutId = window.setTimeout(() => {
-			controller.abort();
-		}, TTS_FETCH_TIMEOUT_MS);
-		try {
-			const response = await fetch(url, {
-				method: "GET",
-				signal: controller.signal
-			});
-			if (!response.ok) throw new Error(`TTS HTTP ${response.status}`);
-			const blob = await response.blob();
-			if (!blob || blob.size < 64) throw new Error("TTS returned empty audio");
-			return blob;
-		} catch (err) {
-			lastError = err;
-			if (signal.aborted) throw err;
-		} finally {
-			window.clearTimeout(timeoutId);
-			signal.removeEventListener("abort", onParentAbort);
-		}
-	}
-	throw lastError || /* @__PURE__ */ new Error("TTS fetch failed");
-}
-function pumpPreloadQueue() {
-	while (activePreloads < MAX_CONCURRENT_PRELOADS && preloadQueue.length > 0) {
-		const task = preloadQueue.shift();
-		if (!task) break;
-		const chunks = splitIntoChunks(task.text);
-		if (chunks.length === 0) continue;
-		const cacheKey = makeCacheKey(task.cardId, chunks.join(" "));
-		if (getCachedUrls(cacheKey) || inFlightPreloadKeys.has(cacheKey)) continue;
-		inFlightPreloadKeys.add(cacheKey);
-		activePreloads += 1;
-		(async () => {
-			try {
-				const controller = new AbortController();
-				const blobs = await Promise.all(chunks.map((chunk, i) => fetchTtsChunkBlob(`${cacheKey}-c${i}`, chunk, controller.signal)));
-				const urls = blobs.map((b) => {
-					const u = URL.createObjectURL(b);
-					objectUrls.add(u);
-					return u;
-				});
-				audioCache[cacheKey] = urls;
-				try {
-					const dataUrls = await Promise.all(blobs.map((b) => blobToDataUrl(b)));
-					writeSessionCache(cacheKey, dataUrls);
-				} catch {}
-			} catch {} finally {
-				inFlightPreloadKeys.delete(cacheKey);
-				activePreloads -= 1;
-				pumpPreloadQueue();
-			}
-		})();
-	}
+	return promise;
 }
 /**
-* Optionally warms `/api/tts` in the background for high-priority single cards (e.g. «بطاقة اليوم»).
-* Static `public/audio/*` files are intentionally never used so every section shares one consistent voice.
+* Stops any active audio playback, clears timeouts, and resets loading/playing state.
 */
-function preloadCardAudio(cardId, fallbackText, warmTts = false) {
-	if (!warmTts || typeof window === "undefined" || !Number.isFinite(cardId) || !fallbackText?.trim()) return;
-	if (preloadQueue.some((q) => q.cardId === cardId)) return;
-	preloadQueue.push({
-		cardId,
-		text: fallbackText
-	});
-	pumpPreloadQueue();
-}
-function getGlobalTtsAudio() {
-	if (typeof window === "undefined" || typeof Audio === "undefined") return null;
-	if (cachedAudio) return cachedAudio;
-	const audio = new Audio();
-	audio.preload = "auto";
-	try {
-		audio.setAttribute("playsinline", "true");
-	} catch {}
-	audio.onplaying = () => {
-		if (isUnlockingSilent) return;
-		if (activeOwnerKey) emitState(activeOwnerKey, false, true, activeChunkIndex, activeChunkTotal);
-	};
-	audio.onpause = () => {
-		if (isUnlockingSilent) return;
-		if (activeOwnerKey && !audio.ended) emitState(activeOwnerKey, false, false, activeChunkIndex, activeChunkTotal);
-	};
-	audio.onended = () => {
-		if (isUnlockingSilent) {
-			isUnlockingSilent = false;
-			return;
-		}
-		if (onChunkEndedHandler) onChunkEndedHandler();
-		else stopGlobalTts();
-	};
-	audio.onerror = () => {
-		if (isUnlockingSilent) {
-			isUnlockingSilent = false;
-			return;
-		}
-		if (onChunkErrorHandler) onChunkErrorHandler();
-		else if (activeOwnerKey) stopGlobalTts();
-	};
-	cachedAudio = audio;
-	return cachedAudio;
-}
-function stopGlobalTts() {
-	playbackSessionId += 1;
-	isUnlockingSilent = false;
-	onChunkEndedHandler = null;
-	onChunkErrorHandler = null;
+function stopAudio() {
+	playbackSessionId++;
+	clearWatchdog();
 	if (activeAbortController) {
-		try {
-			activeAbortController.abort();
-		} catch {}
+		activeAbortController.abort();
 		activeAbortController = null;
 	}
-	if (cachedAudio) try {
-		cachedAudio.pause();
-		cachedAudio.currentTime = 0;
-		cachedAudio.removeAttribute("src");
-	} catch {}
+	if (globalAudio) {
+		globalAudio.onended = null;
+		globalAudio.onerror = null;
+		globalAudio.onplaying = null;
+		globalAudio.onwaiting = null;
+		globalAudio.onstalled = null;
+		globalAudio.pause();
+		globalAudio.removeAttribute("src");
+		try {
+			globalAudio.load();
+		} catch {}
+	}
+	revokeAllBlobUrls();
 	emitState(null, false, false, 0, 0);
 }
-function getActiveTtsOwnerKey() {
-	return activeOwnerKey;
-}
-function initGlobalTtsUnlock() {
-	if (typeof window === "undefined" || unlockBound) return () => {};
-	unlockBound = true;
-	const removeListeners = () => {
-		window.removeEventListener("pointerdown", handleFirstInteraction, true);
-		window.removeEventListener("touchstart", handleFirstInteraction, true);
-		window.removeEventListener("click", handleFirstInteraction, true);
-	};
-	const handleFirstInteraction = (event) => {
-		if (audioUnlocked) {
-			removeListeners();
-			return;
-		}
-		const target = event.target;
-		if (target && typeof target.closest === "function" && target.closest("[data-tts-play=\"true\"]")) return;
-		if (activeOwnerKey) {
-			audioUnlocked = true;
-			removeListeners();
-			return;
-		}
-		const audio = getGlobalTtsAudio();
-		if (!audio) return;
-		audioUnlocked = true;
-		removeListeners();
-		try {
-			isUnlockingSilent = true;
-			audio.muted = true;
-			audio.src = SILENT_AUDIO_DATA_URI;
-			const p = audio.play();
-			if (p && typeof p.then === "function") p.then(() => {
-				if (!activeOwnerKey) {
-					isUnlockingSilent = false;
-					audio.pause();
-					audio.currentTime = 0;
-					audio.muted = false;
-					audio.removeAttribute("src");
-				}
-			}).catch(() => {
-				isUnlockingSilent = false;
-				if (!activeOwnerKey) {
-					audio.muted = false;
-					audio.removeAttribute("src");
-				}
-			});
-		} catch {
-			isUnlockingSilent = false;
-			audio.muted = false;
-		}
-	};
-	window.addEventListener("pointerdown", handleFirstInteraction, {
-		capture: true,
-		passive: true
-	});
-	window.addEventListener("touchstart", handleFirstInteraction, {
-		capture: true,
-		passive: true
-	});
-	window.addEventListener("click", handleFirstInteraction, {
-		capture: true,
-		passive: true
-	});
-	return () => {
-		removeListeners();
-		unlockBound = false;
-	};
-}
-function playUrlsSequentially(sessionId, ownerKey, urls, onToast) {
-	const audio = getGlobalTtsAudio();
-	if (!audio || sessionId !== playbackSessionId) return;
-	const total = urls.length;
-	let index = 0;
-	const playCurrent = () => {
-		if (sessionId !== playbackSessionId) return;
-		const url = urls[index];
-		if (!url) {
-			stopGlobalTts();
-			return;
-		}
-		emitState(ownerKey, true, false, index + 1, total);
-		onChunkEndedHandler = () => {
-			if (sessionId !== playbackSessionId) return;
-			index += 1;
-			if (index < total) playCurrent();
-			else stopGlobalTts();
-		};
-		onChunkErrorHandler = () => {
-			if (sessionId !== playbackSessionId) return;
-			stopGlobalTts();
-			onToast(TTS_ERROR_MESSAGE);
-		};
-		isUnlockingSilent = false;
-		audio.muted = false;
-		audio.volume = 1;
-		audio.src = url;
-		try {
-			const p = audio.play();
-			if (p && typeof p.then === "function") p.then(() => {
-				if (sessionId === playbackSessionId) emitState(ownerKey, false, true, index + 1, total);
-			}).catch(() => {
-				if (sessionId !== playbackSessionId) return;
-				stopGlobalTts();
-				onToast(TTS_ERROR_MESSAGE);
-			});
-		} catch {
-			stopGlobalTts();
-			onToast(TTS_ERROR_MESSAGE);
-		}
-	};
-	playCurrent();
-}
-function playViaChunkedTts(sessionId, ownerKey, cardId, rawText, onToast) {
-	const chunks = splitIntoChunks(rawText);
+var stopGlobalTts = stopAudio;
+/**
+* ONE shared playback function for all card types.
+*
+* Characteristics:
+* - Cleans text, splits into max 55-char chunks at word boundaries
+* - Synchronously unlocks audio element inside user gesture for iOS Safari
+* - Fetches /api/tts -> blob -> URL.createObjectURL -> audio.play()
+* - Preloads next chunk Blob while playing current
+* - Shows "تعذر تشغيل الصوت" ONLY on real network/fetch error (not on pause/switch)
+* - Watchdog clears loading after 8s max
+*/
+function playAudio(text, options) {
+	const onToast = options?.onToast;
+	const ownerKey = options?.ownerKey || (options?.type && options?.cardId ? `${options.type}:${String(options.cardId)}` : "global");
+	stopAudio();
+	const chunks = splitIntoChunks(text, MAX_CHUNK_CHARS);
 	if (chunks.length === 0) {
-		stopGlobalTts();
-		onToast(TTS_ERROR_MESSAGE);
+		onToast?.(TTS_ERROR_MESSAGE);
 		return;
 	}
-	const cacheKey = makeCacheKey(cardId, chunks.join(" "));
-	const cachedUrls = getCachedUrls(cacheKey);
-	if (cachedUrls) {
-		playUrlsSequentially(sessionId, ownerKey, cachedUrls, onToast);
+	const audio = getGlobalAudio();
+	if (!audio) {
+		onToast?.(TTS_ERROR_MESSAGE);
 		return;
 	}
-	const controller = new AbortController();
-	activeAbortController = controller;
+	unlockAudioSynchronously(audio);
+	const sessionId = ++playbackSessionId;
+	const abortCtrl = new AbortController();
+	activeAbortController = abortCtrl;
 	const total = chunks.length;
-	emitState(ownerKey, true, false, 1, total);
-	const blobPromises = chunks.map((chunk, i) => fetchTtsChunkBlob(`${cacheKey}-c${i}`, chunk, controller.signal));
-	const playUrls = new Array(total);
-	const playChunkAt = async (idx) => {
-		if (sessionId !== playbackSessionId) return;
-		emitState(ownerKey, true, false, idx + 1, total);
-		let blob;
-		try {
-			blob = await blobPromises[idx];
-		} catch {
-			if (sessionId !== playbackSessionId || controller.signal.aborted) return;
-			stopGlobalTts();
-			onToast(TTS_ERROR_MESSAGE);
+	async function playChunk(index) {
+		if (sessionId !== playbackSessionId || !audio) return;
+		if (index >= chunks.length) {
+			stopAudio();
 			return;
 		}
-		if (sessionId !== playbackSessionId) return;
-		const audio = getGlobalTtsAudio();
-		if (!audio) {
-			stopGlobalTts();
-			onToast(TTS_ERROR_MESSAGE);
-			return;
-		}
-		const objUrl = URL.createObjectURL(blob);
-		objectUrls.add(objUrl);
-		playUrls[idx] = objUrl;
-		onChunkEndedHandler = () => {
-			if (sessionId !== playbackSessionId) return;
-			if (idx + 1 < total) playChunkAt(idx + 1);
-			else stopGlobalTts();
-		};
-		onChunkErrorHandler = () => {
-			if (sessionId !== playbackSessionId) return;
-			stopGlobalTts();
-			onToast(TTS_ERROR_MESSAGE);
-		};
-		isUnlockingSilent = false;
-		audio.muted = false;
-		audio.volume = 1;
-		audio.src = objUrl;
+		const chunk = chunks[index];
+		emitState(ownerKey, true, false, index + 1, total);
+		startWatchdog(onToast);
+		if (index + 1 < chunks.length) fetchChunkBlob(chunks[index + 1], abortCtrl.signal).catch(() => {});
 		try {
-			const p = audio.play();
-			if (p && typeof p.then === "function") p.then(() => {
-				if (sessionId === playbackSessionId) emitState(ownerKey, false, true, idx + 1, total);
-			}).catch(() => {
+			const blob = await fetchChunkBlob(chunk, abortCtrl.signal);
+			if (sessionId !== playbackSessionId) return;
+			const blobUrl = URL.createObjectURL(blob);
+			activeBlobUrls.push(blobUrl);
+			audio.onended = () => {
 				if (sessionId !== playbackSessionId) return;
-				stopGlobalTts();
-				onToast(TTS_ERROR_MESSAGE);
+				playChunk(index + 1);
+			};
+			audio.onerror = () => {
+				if (sessionId !== playbackSessionId) return;
+				stopAudio();
+				onToast?.(TTS_ERROR_MESSAGE);
+			};
+			audio.onplaying = () => {
+				if (sessionId !== playbackSessionId) return;
+				clearWatchdog();
+				emitState(ownerKey, false, true, index + 1, total);
+			};
+			audio.onwaiting = () => {
+				if (sessionId !== playbackSessionId) return;
+				emitState(ownerKey, true, false, index + 1, total);
+			};
+			audio.src = blobUrl;
+			const playPromise = audio.play();
+			if (playPromise && typeof playPromise.catch === "function") playPromise.catch((err) => {
+				if (sessionId !== playbackSessionId) return;
+				if (err?.name === "AbortError") return;
+				stopAudio();
+				onToast?.(TTS_ERROR_MESSAGE);
 			});
-		} catch {
-			stopGlobalTts();
-			onToast(TTS_ERROR_MESSAGE);
+		} catch (err) {
+			if (sessionId !== playbackSessionId) return;
+			if (err instanceof Error && err.name === "AbortError") return;
+			stopAudio();
+			onToast?.(TTS_ERROR_MESSAGE);
 		}
-	};
-	playChunkAt(0);
-	Promise.all(blobPromises).then(async (blobs) => {
-		const memUrls = blobs.map((blob, i) => {
-			if (playUrls[i]) return playUrls[i];
-			const url = URL.createObjectURL(blob);
-			objectUrls.add(url);
-			playUrls[i] = url;
-			return url;
-		});
-		audioCache[cacheKey] = memUrls;
-		try {
-			const dataUrls = await Promise.all(blobs.map((b) => blobToDataUrl(b)));
-			writeSessionCache(cacheKey, dataUrls);
-		} catch {}
-	}).catch(() => {});
+	}
+	playChunk(0);
 }
 /**
-* Single unified TTS playback entry point used across ALL sections.
-* Always plays through `/api/tts` (male Egyptian neural voice ar-EG-ShakirNeural)
-* with short first chunk, parallel prefetching, and memory + sessionStorage caching.
+* Optional proactive unlock helper for App lifecycle.
 */
-function playCardAudio(ownerKey, cardId, rawText, onToast) {
-	audioUnlocked = true;
-	stopGlobalTts();
-	const sessionId = playbackSessionId;
-	const audio = getGlobalTtsAudio();
-	if (!audio || !rawText || !rawText.trim()) {
-		onToast(TTS_ERROR_MESSAGE);
-		return;
-	}
-	try {
-		isUnlockingSilent = true;
-		audio.muted = true;
-		audio.src = SILENT_AUDIO_DATA_URI;
-		const unlockP = audio.play();
-		if (unlockP && typeof unlockP.catch === "function") unlockP.catch(() => {
-			isUnlockingSilent = false;
-		});
-	} catch {
-		isUnlockingSilent = false;
-	}
-	emitState(ownerKey, true, false, 1, 1);
-	playViaChunkedTts(sessionId, ownerKey, cardId, rawText, onToast);
+function initGlobalTtsUnlock() {
+	if (typeof window === "undefined") return () => {};
+	const unlockOnce = () => {
+		if (isAudioUnlocked) return;
+		const audio = getGlobalAudio();
+		if (audio) unlockAudioSynchronously(audio);
+		window.removeEventListener("pointerdown", unlockOnce);
+		window.removeEventListener("touchstart", unlockOnce);
+		window.removeEventListener("click", unlockOnce);
+	};
+	window.addEventListener("pointerdown", unlockOnce, {
+		passive: true,
+		once: true
+	});
+	window.addEventListener("touchstart", unlockOnce, {
+		passive: true,
+		once: true
+	});
+	window.addEventListener("click", unlockOnce, {
+		passive: true,
+		once: true
+	});
+	return () => {
+		window.removeEventListener("pointerdown", unlockOnce);
+		window.removeEventListener("touchstart", unlockOnce);
+		window.removeEventListener("click", unlockOnce);
+	};
 }
 // src/data/reflections.ts
 var REFLECTION_CATEGORY_META = {
@@ -22669,7 +22371,8 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 			source: `${d.surah} (${d.ayah_num})`,
 			surah_num: d.surah_num,
 			ayah_num: d.ayah_num,
-			audioCardId: 15e3 + Number(d.id)
+			ttsType: "quran_dua_explain",
+			rawId: d.id
 		});
 		for (const h of hadiths_default) list.push({
 			id: `hadith_${h.id}`,
@@ -22683,7 +22386,8 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 			benefit: h.benefit,
 			action: h.action,
 			source: h.source,
-			audioCardId: h.id
+			ttsType: "hadith",
+			rawId: h.id
 		});
 		for (const w of wisdom_default) list.push({
 			id: `wisdom_${w.id}`,
@@ -22697,7 +22401,8 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 			benefit: w.benefit,
 			action: w.action,
 			source: w.source,
-			audioCardId: w.id
+			ttsType: "wisdom",
+			rawId: w.id
 		});
 		for (const t of teachings_default) list.push({
 			id: `teaching_${t.id}`,
@@ -22711,25 +22416,24 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 			benefit: t.benefit,
 			action: t.action,
 			source: t.source,
-			audioCardId: t.id
+			ttsType: "teaching",
+			rawId: t.id
 		});
-		for (const r of CURATED_REFLECTIONS) {
-			const numId = Number(r.id.replace(/\D/g, "")) || void 0;
-			list.push({
-				id: `reflection_${r.id}`,
-				type: "reflection",
-				categoryId: "reflections",
-				categoryLabel: "خاطرة وتدبر",
-				badgeBg: "bg-[#FAF6F0] dark:bg-[#2A231A]",
-				badgeText: "text-[#8A6530] dark:text-[#E5C185]",
-				title: r.title,
-				text: r.coreIdea,
-				benefit: r.simplification,
-				action: r.practicalStep,
-				source: r.reference || "تدبر قرآني ونبوي",
-				audioCardId: numId ? 1e4 + numId : void 0
-			});
-		}
+		for (const r of CURATED_REFLECTIONS) list.push({
+			id: `reflection_${r.id}`,
+			type: "reflection",
+			categoryId: "reflections",
+			categoryLabel: "خاطرة وتدبر",
+			badgeBg: "bg-[#FAF6F0] dark:bg-[#2A231A]",
+			badgeText: "text-[#8A6530] dark:text-[#E5C185]",
+			title: r.title,
+			text: r.coreIdea,
+			benefit: r.simplification,
+			action: r.practicalStep,
+			source: r.reference || "تدبر قرآني ونبوي",
+			ttsType: "reflection_explain",
+			rawId: r.id
+		});
 		for (const a of adhkar_default) list.push({
 			id: `dhikr_${a.id}`,
 			type: "dhikr",
@@ -22742,7 +22446,8 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 			benefit: a.virtue,
 			action: a.action,
 			source: a.source,
-			audioCardId: a.id
+			ttsType: "dhikr",
+			rawId: a.id
 		});
 		for (const n of names_default) {
 			const displayName = n.name ?? n.title ?? "";
@@ -22758,7 +22463,8 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 				benefit: n.simplify,
 				action: n.action,
 				source: n.source,
-				audioCardId: n.id
+				ttsType: "name",
+				rawId: n.id
 			});
 		}
 		return list;
@@ -22783,8 +22489,8 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 		return () => unsub();
 	}, []);
 	import_react.useEffect(() => {
-		if (!card || !card.audioCardId) return;
-		const fullReadText = card.type === "quran_dua" ? buildSpokenText([
+		if (!card) return;
+		card.type === "quran_dua" ? buildSpokenText([
 			card.title,
 			card.benefit,
 			card.action
@@ -22794,7 +22500,7 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 			card.benefit,
 			card.action
 		]);
-		preloadCardAudio(card.audioCardId, fullReadText, true);
+		card.ttsType, card.rawId;
 	}, [card]);
 	const toggleFavorite = () => {
 		if (!cardKey) return;
@@ -22855,23 +22561,23 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 			}
 			return;
 		}
-		if (card.audioCardId) {
-			onBeforePlayAudio?.();
-			if (quranAudioRef.current) {
-				quranAudioRef.current.pause();
-				setIsPlayingQuran(false);
-			}
-			if (isTtsPlaying) stopGlobalTts();
-			else {
-				const fullReadText = buildSpokenText([
-					card.title,
-					card.text,
-					card.benefit,
-					card.action
-				]);
-				playCardAudio(`daily:${card.audioCardId}`, card.audioCardId, fullReadText, onToast);
-			}
+		onBeforePlayAudio?.();
+		if (quranAudioRef.current) {
+			quranAudioRef.current.pause();
+			setIsPlayingQuran(false);
 		}
+		if (isTtsPlaying) stopGlobalTts();
+		else playAudio(buildSpokenText([
+			card.title,
+			card.text,
+			card.benefit,
+			card.action
+		]), {
+			ownerKey: `daily:${card.ttsType}:${String(card.rawId)}`,
+			type: card.ttsType,
+			cardId: card.rawId,
+			onToast
+		});
 	}, [
 		card,
 		isPlayingQuran,
@@ -22880,7 +22586,7 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 		onToast
 	]);
 	const handleToggleExplainPlay = import_react.useCallback(() => {
-		if (!card || !card.audioCardId) return;
+		if (!card) return;
 		onBeforePlayAudio?.();
 		if (quranAudioRef.current) {
 			quranAudioRef.current.pause();
@@ -22890,12 +22596,16 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 			stopGlobalTts();
 			return;
 		}
-		const explainText = buildSpokenText([
+		playAudio(buildSpokenText([
 			card.title,
 			card.benefit,
 			card.action
-		]);
-		playCardAudio(`daily:${card.audioCardId}`, card.audioCardId, explainText, onToast);
+		]), {
+			ownerKey: `daily:${card.ttsType}:${String(card.rawId)}`,
+			type: card.ttsType,
+			cardId: card.rawId,
+			onToast
+		});
 	}, [
 		card,
 		isTtsPlaying,
@@ -22922,7 +22632,6 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 		}
 	}, []);
 	if (!card) return null;
-	const hasAudio = card.type === "quran_dua" && card.surah_num || !!card.audioCardId;
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("section", {
 		"aria-label": "بطاقة اليوم المختارة",
 		className: "relative rounded-3xl border border-[#CFE7D6] dark:border-[#223E2D] bg-gradient-to-br from-[#F4FAF6] via-[#EEF7F2] to-[#E3F2E9] dark:from-[#132019] dark:via-[#16261E] dark:to-[#192E24] p-5 sm:p-6 shadow-xs overflow-hidden",
@@ -23001,13 +22710,13 @@ function CardOfTheDay({ onSelectCategory, onToast, onBeforePlayAudio }) {
 				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 					className: "flex items-center gap-2 flex-wrap",
 					children: [
-						hasAudio && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+						/* @__PURE__ */ import_jsx_runtime.jsx("button", {
 							type: "button",
 							onClick: handleTogglePlay,
 							className: `min-h-[42px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 shadow-2xs ${isPlayingQuran || card.type !== "quran_dua" && isTtsPlaying ? "bg-[#156C36] text-white border-[#156C36]" : "bg-white dark:bg-[#1A2E22] border-[#CFE7D6] dark:border-[#274833] text-[#156C36] dark:text-[#6EE79D] hover:bg-[#F2F9F4] dark:hover:bg-[#20392A]"}`,
 							children: isPlayingQuran || card.type !== "quran_dua" && isTtsPlaying ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Pause, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "إيقاف الصوت" })] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [card.type === "quran_dua" ? /* @__PURE__ */ import_jsx_runtime.jsx(Volume2, { className: "w-4 h-4" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: card.type === "quran_dua" ? "استمع للآية" : "استمع للبطاقة" })] })
 						}),
-						card.type === "quran_dua" && card.audioCardId && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+						card.type === "quran_dua" && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 							type: "button",
 							onClick: handleToggleExplainPlay,
 							className: `min-h-[42px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 shadow-2xs ${isTtsPlaying ? "bg-[#9A4A08] text-white border-[#9A4A08]" : "bg-[#FDF5E8] dark:bg-[#2C2014] border-[#ECCFA3] dark:border-[#593E22] text-[#9A4A08] dark:text-[#FDBA74] hover:bg-[#FAEAD1] dark:hover:bg-[#38291A]"}`,
@@ -23523,13 +23232,16 @@ function SleepCountdownBanner({ remainingSeconds, onCancel }) {
 	});
 }
 // src/hooks/useNeuralReader.ts
-var OWNER_PREFIX = "card:";
-function parseCardId(ownerKey) {
-	if (!ownerKey || !ownerKey.startsWith(OWNER_PREFIX)) return null;
-	const num = Number(ownerKey.slice(5));
-	return Number.isFinite(num) ? num : null;
+function parseCardIdForType(ownerKey, cardType) {
+	const prefix = `${cardType}:`;
+	if (!ownerKey || !ownerKey.startsWith(prefix)) return null;
+	const raw = ownerKey.slice(prefix.length);
+	if (!raw) return null;
+	const asNum = Number(raw);
+	return Number.isFinite(asNum) && String(asNum) === raw ? asNum : raw;
 }
-function useNeuralReader({ onToast, onBeforePlay, stopSignal = 0 }) {
+function useNeuralReader({ cardType, onToast, onBeforePlay, stopSignal = 0 }) {
+	const ownerPrefix = `${cardType}:`;
 	const [state, setState] = import_react.useState(() => ({
 		ownerKey: getActiveTtsOwnerKey(),
 		isLoading: false,
@@ -23543,9 +23255,9 @@ function useNeuralReader({ onToast, onBeforePlay, stopSignal = 0 }) {
 		});
 		return () => {
 			unsubscribe();
-			if (getActiveTtsOwnerKey()?.startsWith(OWNER_PREFIX)) stopGlobalTts();
+			if (getActiveTtsOwnerKey()?.startsWith(ownerPrefix)) stopGlobalTts();
 		};
-	}, []);
+	}, [ownerPrefix]);
 	import_react.useEffect(() => {
 		if (stopSignal > 0) stopGlobalTts();
 	}, [stopSignal]);
@@ -23553,22 +23265,29 @@ function useNeuralReader({ onToast, onBeforePlay, stopSignal = 0 }) {
 		stopGlobalTts();
 	}, []);
 	const togglePlay = import_react.useCallback((cardId, rawText) => {
-		const ownerKey = `${OWNER_PREFIX}${cardId}`;
+		const ownerKey = `${ownerPrefix}${String(cardId)}`;
 		if (state.ownerKey === ownerKey && (state.isLoading || state.isPlaying)) {
 			stopGlobalTts();
 			return;
 		}
 		onBeforePlay?.();
-		playCardAudio(ownerKey, cardId, rawText, onToast);
+		playAudio(rawText, {
+			ownerKey,
+			type: cardType,
+			cardId,
+			onToast
+		});
 	}, [
+		cardType,
 		onBeforePlay,
 		onToast,
+		ownerPrefix,
 		state.isLoading,
 		state.isPlaying,
 		state.ownerKey
 	]);
 	return {
-		activeId: parseCardId(state.ownerKey),
+		activeId: parseCardIdForType(state.ownerKey, cardType),
 		isLoading: state.isLoading,
 		isPlaying: state.isPlaying,
 		chunkIndex: state.chunkIndex,
@@ -23595,24 +23314,22 @@ var ACCENT_MAP = {
 		activeStop: "bg-white dark:bg-[#181D36] border-[#3730A3]/40 dark:border-[#A5B4FC]/40 text-[#3730A3] dark:text-[#A5B4FC] hover:bg-[#EEF2FC] dark:hover:bg-[#22294A]"
 	}
 };
-function NeuralReadButtons({ isActive, isLoading, isPlaying, chunkIndex, chunkTotal, onPlay, onStop, accent = "purple", idleLabel = "استمع للقراءة", preloadCardId, preloadText }) {
+function NeuralReadButtons({ isActive, isLoading, isPlaying, chunkIndex, chunkTotal, onPlay, onStop, accent = "purple", idleLabel = "استمع للقراءة", preloadCardType, preloadCardId, preloadText }) {
 	const containerRef = import_react.useRef(null);
 	import_react.useEffect(() => {
-		if (preloadCardId === void 0 || !Number.isFinite(preloadCardId)) return;
+		if (!preloadCardType || preloadCardId === void 0 || preloadCardId === "") return;
 		const node = containerRef.current;
-		if (!node || typeof IntersectionObserver === "undefined") {
-			preloadCardAudio(preloadCardId, preloadText, false);
-			return;
-		}
+		if (!node || typeof IntersectionObserver === "undefined") return;
 		const observer = new IntersectionObserver((entries) => {
-			if (entries.some((entry) => entry.isIntersecting)) {
-				preloadCardAudio(preloadCardId, preloadText, false);
-				observer.disconnect();
-			}
+			if (entries.some((entry) => entry.isIntersecting)) observer.disconnect();
 		}, { rootMargin: "250px" });
 		observer.observe(node);
 		return () => observer.disconnect();
-	}, [preloadCardId, preloadText]);
+	}, [
+		preloadCardType,
+		preloadCardId,
+		preloadText
+	]);
 	const styles = ACCENT_MAP[accent];
 	const loadingThis = isActive && isLoading;
 	const loadingFirstChunk = loadingThis && chunkIndex <= 1;
@@ -23646,6 +23363,7 @@ var HADITH_ITEMS = hadiths_default;
 var HADITHS_TOTAL_COUNT = HADITH_ITEMS.length;
 function HadithsSection({ onToast, onBeforeSpeak, stopSignal = 0 }) {
 	const reader = useNeuralReader({
+		cardType: "hadith",
 		onToast,
 		onBeforePlay: onBeforeSpeak,
 		stopSignal
@@ -23731,6 +23449,7 @@ function HadithsSection({ onToast, onBeforeSpeak, stopSignal = 0 }) {
 								chunkIndex: reader.chunkIndex,
 								chunkTotal: reader.chunkTotal,
 								accent: "orange",
+								preloadCardType: "hadith",
 								preloadCardId: item.id,
 								preloadText: buildSpokenText([
 									item.title,
@@ -23775,6 +23494,7 @@ function saveFavorites(ids) {
 }
 function WisdomSection({ onToast, onBeforeSpeak, stopSignal = 0 }) {
 	const reader = useNeuralReader({
+		cardType: "wisdom",
 		onToast,
 		onBeforePlay: onBeforeSpeak,
 		stopSignal
@@ -23920,6 +23640,7 @@ function WisdomSection({ onToast, onBeforeSpeak, stopSignal = 0 }) {
 								chunkIndex: reader.chunkIndex,
 								chunkTotal: reader.chunkTotal,
 								accent: "purple",
+								preloadCardType: "wisdom",
 								preloadCardId: item.id,
 								preloadText: buildSpokenText([
 									item.title,
@@ -24000,6 +23721,7 @@ var ELEGY_ITEMS = elegy_default;
 var ELEGY_TOTAL_COUNT = ELEGY_ITEMS.length;
 function ElegySection({ onToast, onBeforeSpeak, stopSignal = 0 }) {
 	const reader = useNeuralReader({
+		cardType: "ritha",
 		onToast,
 		onBeforePlay: onBeforeSpeak,
 		stopSignal
@@ -24085,6 +23807,7 @@ function ElegySection({ onToast, onBeforeSpeak, stopSignal = 0 }) {
 								chunkIndex: reader.chunkIndex,
 								chunkTotal: reader.chunkTotal,
 								accent: "purple",
+								preloadCardType: "ritha",
 								preloadCardId: item.id,
 								preloadText: buildSpokenText([
 									item.title,
@@ -24112,6 +23835,7 @@ var TEACHING_ITEMS = teachings_default;
 var TEACHINGS_TOTAL_COUNT = TEACHING_ITEMS.length;
 function TeachingsSection({ onToast, onBeforeSpeak, stopSignal = 0 }) {
 	const reader = useNeuralReader({
+		cardType: "teaching",
 		onToast,
 		onBeforePlay: onBeforeSpeak,
 		stopSignal
@@ -24198,6 +23922,7 @@ function TeachingsSection({ onToast, onBeforeSpeak, stopSignal = 0 }) {
 								chunkIndex: reader.chunkIndex,
 								chunkTotal: reader.chunkTotal,
 								accent: "indigo",
+								preloadCardType: "teaching",
 								preloadCardId: item.id,
 								preloadText: buildSpokenText([
 									item.title,
@@ -24221,10 +23946,6 @@ function TeachingsSection({ onToast, onBeforeSpeak, stopSignal = 0 }) {
 	});
 }
 // src/components/QuranDuasView.tsx
-var QURAN_DUA_EXPLAIN_ID_OFFSET = 15e3;
-function getQuranDuaExplainAudioId(id) {
-	return QURAN_DUA_EXPLAIN_ID_OFFSET + Number(id);
-}
 function getQuranDuaExplainText(item) {
 	return buildSpokenText([
 		item.title,
@@ -24283,6 +24004,7 @@ function QuranDuasView({ onBackHome, onToast, onBeforePlayAudio, stopAudioSignal
 		if (stopAudioSignal > 0) stopPlayback();
 	}, [stopAudioSignal, stopPlayback]);
 	const explanationReader = useNeuralReader({
+		cardType: "quran_dua_explain",
 		onToast,
 		onBeforePlay: import_react.useCallback(() => {
 			stopPlayback();
@@ -24468,7 +24190,6 @@ function QuranDuasView({ onBackHome, onToast, onBeforePlayAudio, stopAudioSignal
 					const isLoadingThis = isActive && isLoading;
 					const ayahLabel = item.end_ayah && item.end_ayah > item.ayah_num ? `سورة ${item.surah} · آية ${item.ayah_num}-${item.end_ayah}` : `سورة ${item.surah} · آية ${item.ayah_num}`;
 					const hasSequence = Boolean(item.end_ayah && item.end_ayah > item.ayah_num);
-					const explainId = getQuranDuaExplainAudioId(item.id);
 					const explainText = getQuranDuaExplainText(item);
 					return /* @__PURE__ */ import_jsx_runtime.jsxs("article", {
 						className: "rounded-3xl border border-[#CBE4DE] dark:border-[#24423D] bg-[#FFFDF9] dark:bg-[#131E1C] p-5 sm:p-6 shadow-xs space-y-4 transition-colors",
@@ -24598,16 +24319,17 @@ function QuranDuasView({ onBackHome, onToast, onBeforePlayAudio, stopAudioSignal
 											children: /* @__PURE__ */ import_jsx_runtime.jsx(Square, { className: "w-3.5 h-3.5 fill-current" })
 										}),
 										/* @__PURE__ */ import_jsx_runtime.jsx(NeuralReadButtons, {
-											isActive: explanationReader.activeId === explainId,
+											isActive: explanationReader.activeId === item.id,
 											isLoading: explanationReader.isLoading,
 											isPlaying: explanationReader.isPlaying,
 											chunkIndex: explanationReader.chunkIndex,
 											chunkTotal: explanationReader.chunkTotal,
 											accent: "orange",
 											idleLabel: "استمع للشرح",
-											preloadCardId: explainId,
+											preloadCardType: "quran_dua_explain",
+											preloadCardId: item.id,
 											preloadText: explainText,
-											onPlay: () => explanationReader.togglePlay(explainId, explainText),
+											onPlay: () => explanationReader.togglePlay(item.id, explainText),
 											onStop: explanationReader.stop
 										})
 									]
@@ -25669,7 +25391,8 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 			benefit: d.benefit,
 			action: d.action,
 			source: `${d.surah} (${d.ayah_num})`,
-			explainAudioCardId: 15e3 + Number(d.id),
+			rawId: d.id,
+			explainTtsType: "quran_dua_explain",
 			surah_num: d.surah_num,
 			ayah_num: d.ayah_num
 		});
@@ -25685,7 +25408,8 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 			benefit: h.benefit,
 			action: h.action,
 			source: h.source,
-			audioCardId: h.id
+			rawId: h.id,
+			ttsType: "hadith"
 		});
 		for (const w of wisdom_default) list.push({
 			id: `w_${w.id}`,
@@ -25699,7 +25423,8 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 			benefit: w.benefit,
 			action: w.action,
 			source: w.source,
-			audioCardId: w.id
+			rawId: w.id,
+			ttsType: "wisdom"
 		});
 		for (const t of teachings_default) list.push({
 			id: `t_${t.id}`,
@@ -25713,7 +25438,8 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 			benefit: t.benefit,
 			action: t.action,
 			source: t.source,
-			audioCardId: t.id
+			rawId: t.id,
+			ttsType: "teaching"
 		});
 		for (const a of adhkar_default) list.push({
 			id: `a_${a.id}`,
@@ -25727,7 +25453,8 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 			benefit: a.virtue,
 			action: a.action,
 			source: a.source,
-			audioCardId: a.id
+			rawId: a.id,
+			ttsType: "dhikr"
 		});
 		for (const n of names_default) {
 			const displayName = n.name ?? n.title ?? "";
@@ -25743,7 +25470,8 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 				benefit: n.simplify,
 				action: n.action,
 				source: n.source,
-				audioCardId: n.id
+				rawId: n.id,
+				ttsType: "name"
 			});
 		}
 		for (const e of elegy_default) list.push({
@@ -25758,25 +25486,24 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 			benefit: e.benefit,
 			action: e.action,
 			source: e.source,
-			audioCardId: e.id
+			rawId: e.id,
+			ttsType: "ritha"
 		});
-		for (const r of CURATED_REFLECTIONS) {
-			const numId = Number(r.id.replace(/\D/g, "")) || void 0;
-			list.push({
-				id: `r_${r.id}`,
-				sectionId: "reflections",
-				sectionName: "خواطر وتدبر",
-				badgeBg: "bg-[#FAF6F0] dark:bg-[#2A231A]",
-				badgeText: "text-[#8A6530] dark:text-[#E5C185]",
-				title: r.title,
-				text: r.coreIdea,
-				categoryLabel: "خواطر وتدبر",
-				benefit: r.simplification,
-				action: r.practicalStep,
-				source: r.reference || "تدبر قرآني ونبوي",
-				audioCardId: numId ? 1e4 + numId : void 0
-			});
-		}
+		for (const r of CURATED_REFLECTIONS) list.push({
+			id: `r_${r.id}`,
+			sectionId: "reflections",
+			sectionName: "خواطر وتدبر",
+			badgeBg: "bg-[#FAF6F0] dark:bg-[#2A231A]",
+			badgeText: "text-[#8A6530] dark:text-[#E5C185]",
+			title: r.title,
+			text: r.coreIdea,
+			categoryLabel: "خواطر وتدبر",
+			benefit: r.simplification,
+			action: r.practicalStep,
+			source: r.reference || "تدبر قرآني ونبوي",
+			rawId: r.id,
+			ttsType: "reflection_explain"
+		});
 		return list;
 	}, []);
 	const writtenMatches = import_react.useMemo(() => {
@@ -25846,21 +25573,25 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 			});
 			return;
 		}
-		if (item.audioCardId) {
+		if (item.ttsType && item.rawId !== void 0) {
 			if (quranAudioRef.current) quranAudioRef.current.pause();
-			const readText = buildSpokenText([
+			playAudio(buildSpokenText([
 				item.title,
 				item.text,
 				item.benefit,
 				item.action
-			]);
-			playCardAudio(`search:${item.audioCardId}`, item.audioCardId, readText, onToast);
+			]), {
+				ownerKey: `search:${item.ttsType}:${String(item.rawId)}`,
+				type: item.ttsType,
+				cardId: item.rawId,
+				onToast
+			});
 			setActiveWrittenId(item.id);
 			setIsWrittenPlaying(true);
 		}
 	};
 	const handleToggleExplainAudio = (item) => {
-		if (!item.explainAudioCardId) return;
+		if (!item.explainTtsType || item.rawId === void 0) return;
 		const explainKey = `explain:${item.id}`;
 		if (activeWrittenId === explainKey && isWrittenPlaying) {
 			stopGlobalTts();
@@ -25871,12 +25602,16 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 		onBeforePlayAudio?.();
 		onSearchStop();
 		if (quranAudioRef.current) quranAudioRef.current.pause();
-		const readText = buildSpokenText([
+		playAudio(buildSpokenText([
 			item.title,
 			item.benefit,
 			item.action
-		]);
-		playCardAudio(`search:${item.explainAudioCardId}`, item.explainAudioCardId, readText, onToast);
+		]), {
+			ownerKey: `search:${item.explainTtsType}:${String(item.rawId)}`,
+			type: item.explainTtsType,
+			cardId: item.rawId,
+			onToast
+		});
 		setActiveWrittenId(explainKey);
 		setIsWrittenPlaying(true);
 	};
@@ -25906,7 +25641,7 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 			className: "divide-y divide-stone-100 dark:divide-stone-800 max-h-[520px] overflow-y-auto",
 			children: [writtenMatches.map((item) => {
 				const isPlayingThis = activeWrittenId === item.id && isWrittenPlaying;
-				const hasAudio = item.surah_num && item.ayah_num || !!item.audioCardId;
+				const hasAudio = Boolean(item.surah_num && item.ayah_num) || Boolean(item.ttsType && item.rawId !== void 0);
 				return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 					className: "p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 hover:bg-stone-50/60 dark:hover:bg-[#1A2420]/50 transition-colors",
 					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -25944,7 +25679,7 @@ function GlobalSearchResults({ query, allMedia, categoryMap, searchActiveId, sea
 								className: `min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${isPlayingThis ? "bg-[#156C36] text-white" : "bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700"}`,
 								children: isPlayingThis ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Pause, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "إيقاف" })] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: item.surah_num ? "استمع للآية" : "استماع" })] })
 							}),
-							item.explainAudioCardId && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							item.explainTtsType && item.rawId !== void 0 && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 								type: "button",
 								onClick: () => handleToggleExplainAudio(item),
 								className: `min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${activeWrittenId === `explain:${item.id}` && isWrittenPlaying ? "bg-[#9A4A08] text-white" : "bg-[#FDF5E8] dark:bg-[#2C2014] text-[#9A4A08] dark:text-[#FDBA74] hover:bg-[#FAEAD1] dark:hover:bg-[#38291A]"}`,
@@ -26188,13 +25923,6 @@ function NewCategoryModal({ open, onClose, onCreate }) {
 	});
 }
 // src/components/ReflectionsView.tsx
-function getReflectionAudioId(item) {
-	const match = item.id.match(/(\d+)$/);
-	if (!item.isCustom && match) return 1e4 + Number(match[1]);
-	let hash = 5381;
-	for (let i = 0; i < item.id.length; i++) hash = (hash << 5) + hash + item.id.charCodeAt(i) | 0;
-	return 2e4 + Math.abs(hash) % 9e5;
-}
 var FILTER_OPTIONS = [
 	{
 		id: "all",
@@ -26292,6 +26020,7 @@ function ReflectionsView({ onBackHome, onToast, onCountChange, onBeforePlayAudio
 		if (stopAudioSignal > 0) stopRecitation();
 	}, [stopAudioSignal, stopRecitation]);
 	const explanationReader = useNeuralReader({
+		cardType: "reflection_explain",
 		onToast,
 		onBeforePlay: import_react.useCallback(() => {
 			stopRecitation();
@@ -26788,21 +26517,22 @@ function ReflectionsView({ onBackHome, onToast, onCountChange, onBeforePlayAudio
 									className: "flex items-center gap-2 flex-wrap",
 									children: [
 										/* @__PURE__ */ import_jsx_runtime.jsx(NeuralReadButtons, {
-											isActive: explanationReader.activeId === getReflectionAudioId(item),
+											isActive: explanationReader.activeId === item.id,
 											isLoading: explanationReader.isLoading,
 											isPlaying: explanationReader.isPlaying,
 											chunkIndex: explanationReader.chunkIndex,
 											chunkTotal: explanationReader.chunkTotal,
 											accent: "orange",
 											idleLabel: "استمع للشرح",
-											preloadCardId: getReflectionAudioId(item),
+											preloadCardType: "reflection_explain",
+											preloadCardId: item.id,
 											preloadText: buildSpokenText([
 												item.title,
 												item.coreIdea,
 												item.simplification,
 												item.practicalStep
 											]),
-											onPlay: () => explanationReader.togglePlay(getReflectionAudioId(item), buildSpokenText([
+											onPlay: () => explanationReader.togglePlay(item.id, buildSpokenText([
 												item.title,
 												item.coreIdea,
 												item.simplification,
@@ -27052,6 +26782,7 @@ function saveCounters(counters) {
 }
 function AdhkarView({ onBackHome, onToast, onBeforeSpeak, stopSignal = 0 }) {
 	const reader = useNeuralReader({
+		cardType: "dhikr",
 		onToast,
 		onBeforePlay: onBeforeSpeak,
 		stopSignal
@@ -27409,6 +27140,7 @@ function AdhkarView({ onBackHome, onToast, onBeforeSpeak, stopSignal = 0 }) {
 											chunkIndex: reader.chunkIndex,
 											chunkTotal: reader.chunkTotal,
 											accent: "orange",
+											preloadCardType: "dhikr",
 											preloadCardId: item.id,
 											preloadText: buildSpokenText([
 												item.title,
@@ -27479,6 +27211,7 @@ var NAMES_ITEMS = names_default.map((item) => ({
 var NAMES_TOTAL_COUNT = NAMES_ITEMS.length;
 function NamesView({ onBackHome, onToast, onBeforeSpeak, stopSignal = 0 }) {
 	const reader = useNeuralReader({
+		cardType: "name",
 		onToast,
 		onBeforePlay: onBeforeSpeak,
 		stopSignal
@@ -27646,6 +27379,7 @@ function NamesView({ onBackHome, onToast, onBeforeSpeak, stopSignal = 0 }) {
 										chunkIndex: reader.chunkIndex,
 										chunkTotal: reader.chunkTotal,
 										accent: "orange",
+										preloadCardType: "name",
 										preloadCardId: item.id,
 										preloadText: buildSpokenText([
 											item.name,

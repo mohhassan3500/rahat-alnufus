@@ -35,6 +35,7 @@ export function HadithsSection({
   stopSignal = 0,
 }: HadithsSectionProps) {
   const reader = useNeuralReader({
+    cardType: 'hadith',
     onToast,
     onBeforePlay: onBeforeSpeak,
     stopSignal,
@@ -125,6 +126,7 @@ export function HadithsSection({
                   chunkIndex={reader.chunkIndex}
                   chunkTotal={reader.chunkTotal}
                   accent="orange"
+                  preloadCardType="hadith"
                   preloadCardId={item.id}
                   preloadText={buildSpokenText([item.title, item.text, item.benefit, item.action])}
                   onPlay={() =>

@@ -35,6 +35,7 @@ export function ElegySection({
   stopSignal = 0,
 }: ElegySectionProps) {
   const reader = useNeuralReader({
+    cardType: 'ritha',
     onToast,
     onBeforePlay: onBeforeSpeak,
     stopSignal,
@@ -125,6 +126,7 @@ export function ElegySection({
                   chunkIndex={reader.chunkIndex}
                   chunkTotal={reader.chunkTotal}
                   accent="purple"
+                  preloadCardType="ritha"
                   preloadCardId={item.id}
                   preloadText={buildSpokenText([item.title, item.text, item.benefit, item.action])}
                   onPlay={() =>
