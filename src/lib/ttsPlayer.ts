@@ -41,6 +41,8 @@ export interface PlayAudioOptions {
   ownerKey?: string;
   type?: TtsCardType;
   cardId?: string | number;
+  /** Play the card's recorded clip in /public/audio first; /api/tts stays the fallback. */
+  preferRecorded?: boolean;
   onToast?: (message: string) => void;
 }
 
@@ -248,6 +250,16 @@ export function stopAudio(): void {
 
 export const stopGlobalTts = stopAudio;
 
+const RECORDED_CLIP_BASE: Partial<Record<TtsCardType, string>> = {
+  teaching: 'teaching',
+  wisdom: 'wisdom',
+  name: 'name',
+  dhikr: 'dhikr',
+  hadith: 'hadith',
+  quran_dua: 'quran_dua',
+  quran_dua_explain: 'quran_dua',
+};
+
 /**
  * ONE shared playback function for all card types (ar-EG-ShakirNeural only).
  *
@@ -267,7 +279,13 @@ export function playAudio(text: string, options?: PlayAudioOptions): void {
   // Stop any prior playback cleanly
   stopAudio();
 
-  const chunks = splitIntoChunks(text, MAX_CHUNK_CHARS);
+  const clipBase =
+    options?.preferRecorded === true && options?.type ? RECORDED_CLIP_BASE[options.type] : undefined;
+  const clipUrl =
+    clipBase && options?.cardId !== undefined && options?.cardId !== null && options?.cardId !== ''
+      ? `/audio/${clipBase}-${String(options.cardId)}.mp3`
+      : null;
+  let chunks = clipUrl ? [clipUrl] : splitIntoChunks(text, MAX_CHUNK_CHARS);
   if (chunks.length === 0) {
     onToast?.(TTS_ERROR_MESSAGE);
     return;
@@ -282,7 +300,7 @@ export function playAudio(text: string, options?: PlayAudioOptions): void {
   isAudioUnlocked = true;
 
   const sessionId = ++playbackSessionId;
-  const total = chunks.length;
+  let total = chunks.length;
 
   function playChunk(index: number) {
     if (sessionId !== playbackSessionId || !audio) return;
@@ -292,7 +310,7 @@ export function playAudio(text: string, options?: PlayAudioOptions): void {
     }
 
     const chunk = chunks[index];
-    const url = `/api/tts?text=${encodeURIComponent(chunk)}`;
+    const url = chunk.startsWith('/audio/') ? chunk : `/api/tts?text=${encodeURIComponent(chunk)}`;
 
     // Brief initial loading state while connecting
     emitState(ownerKey, true, false, index + 1, total);
@@ -313,6 +331,18 @@ export function playAudio(text: string, options?: PlayAudioOptions): void {
 
     audio.onerror = () => {
       if (sessionId !== playbackSessionId) return;
+      if (chunk.startsWith('/audio/')) {
+        // No recording for this card, or it failed to load: fall back to synthesis.
+        chunks = splitIntoChunks(text, MAX_CHUNK_CHARS);
+        total = chunks.length;
+        if (chunks.length === 0) {
+          stopAudio();
+          onToast?.(TTS_ERROR_MESSAGE);
+          return;
+        }
+        playChunk(0);
+        return;
+      }
       stopAudio();
       onToast?.(TTS_ERROR_MESSAGE);
     };
