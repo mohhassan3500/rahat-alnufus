@@ -76,7 +76,6 @@ import { BatchUploadEntry, UploadModal, UploadModalMode } from './components/Upl
 import { getTotalReflectionsCount } from './data/reflections';
 import {
   OPENING_AYAH_SOURCES,
-  OPENING_AYAH_STORAGE_KEY,
   OpeningAyahBanner,
 } from './components/OpeningAyahBanner';
 import { parseExternalMediaUrl } from './lib/mediaLinks';
@@ -185,21 +184,15 @@ export default function App() {
   // Opening Quranic Ayah (Surah Ar-Ra'd 13:28 - Sheikh Maher Al-Muaiqly)
   const openingAudioRef = useRef<HTMLAudioElement>(null);
   const openingSourceIdxRef = useRef(0);
-  const [openingBannerVisible, setOpeningBannerVisible] = useState(false);
+  const openingPendingUnlockRef = useRef(false);
+  const [openingBannerVisible, setOpeningBannerVisible] = useState(true);
   const [openingPlaying, setOpeningPlaying] = useState(false);
   const [openingAutoplayBlocked, setOpeningAutoplayBlocked] = useState(false);
   const [openingHasError, setOpeningHasError] = useState(false);
   const [openingSourceUrl, setOpeningSourceUrl] = useState(OPENING_AYAH_SOURCES[0]);
 
-  const markOpeningAyahSeen = useCallback(() => {
-    try {
-      localStorage.setItem(OPENING_AYAH_STORAGE_KEY, '1');
-    } catch {
-      // Ignore storage error
-    }
-  }, []);
-
   const stopOpeningAyah = useCallback(() => {
+    openingPendingUnlockRef.current = false;
     const el = openingAudioRef.current;
     if (el) {
       el.pause();
@@ -214,11 +207,10 @@ export default function App() {
 
   const dismissOpeningAyah = useCallback(() => {
     stopOpeningAyah();
-    markOpeningAyahSeen();
     setOpeningBannerVisible(false);
     setOpeningAutoplayBlocked(false);
     setOpeningHasError(false);
-  }, [stopOpeningAyah, markOpeningAyahSeen]);
+  }, [stopOpeningAyah]);
 
   const playOpeningAyah = useCallback(async (resetSource = false) => {
     const el = openingAudioRef.current;
@@ -242,11 +234,13 @@ export default function App() {
     setOpeningHasError(false);
     try {
       await el.play();
+      openingPendingUnlockRef.current = false;
       setOpeningPlaying(true);
       setOpeningAutoplayBlocked(false);
     } catch (err) {
       setOpeningPlaying(false);
       if (err instanceof Error && err.name === 'NotAllowedError') {
+        openingPendingUnlockRef.current = true;
         setOpeningAutoplayBlocked(true);
       } else if (openingSourceIdxRef.current + 1 < OPENING_AYAH_SOURCES.length) {
         openingSourceIdxRef.current += 1;
@@ -256,11 +250,13 @@ export default function App() {
         el.load();
         try {
           await el.play();
+          openingPendingUnlockRef.current = false;
           setOpeningPlaying(true);
           setOpeningAutoplayBlocked(false);
         } catch (err2) {
           setOpeningPlaying(false);
           if (err2 instanceof Error && err2.name === 'NotAllowedError') {
+            openingPendingUnlockRef.current = true;
             setOpeningAutoplayBlocked(true);
           } else {
             setOpeningHasError(true);
@@ -273,6 +269,7 @@ export default function App() {
   }, []);
 
   const handleToggleOpeningAyah = useCallback(async () => {
+    openingPendingUnlockRef.current = false;
     const el = openingAudioRef.current;
     if (!el) return;
     if (openingPlaying && !el.paused) {
@@ -295,6 +292,7 @@ export default function App() {
       el.load();
       el.play()
         .then(() => {
+          openingPendingUnlockRef.current = false;
           setOpeningPlaying(true);
           setOpeningHasError(false);
           setOpeningAutoplayBlocked(false);
@@ -302,6 +300,7 @@ export default function App() {
         .catch((err) => {
           setOpeningPlaying(false);
           if (err instanceof Error && err.name === 'NotAllowedError') {
+            openingPendingUnlockRef.current = true;
             setOpeningAutoplayBlocked(true);
           }
         });
@@ -312,21 +311,27 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    let alreadyPlayed = false;
-    try {
-      alreadyPlayed = localStorage.getItem(OPENING_AYAH_STORAGE_KEY) === '1';
-    } catch {
-      alreadyPlayed = false;
-    }
-    if (alreadyPlayed) return;
-
     setOpeningBannerVisible(true);
-    const timer = window.setTimeout(() => {
+    void playOpeningAyah(false);
+
+    const handleFirstUserGesture = (e: Event) => {
+      if (!openingPendingUnlockRef.current) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-opening-ayah-dismiss], [data-opening-ayah-toggle]')) {
+        openingPendingUnlockRef.current = false;
+        return;
+      }
+      openingPendingUnlockRef.current = false;
       void playOpeningAyah(false);
-    }, 300);
+    };
+
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'touchstart', 'click', 'keydown'];
+    events.forEach((evt) => window.addEventListener(evt, handleFirstUserGesture, { capture: true }));
 
     return () => {
-      window.clearTimeout(timer);
+      events.forEach((evt) =>
+        window.removeEventListener(evt, handleFirstUserGesture, { capture: true }),
+      );
     };
   }, [playOpeningAyah]);
 
@@ -574,8 +579,8 @@ export default function App() {
   };
 
   const handleShareApp = async () => {
-    const shareTitle = 'راحة النفوس والقلوب (ب)';
-    const shareText = 'تطبيق راحة النفوس والقلوب (ب) — واحتك الهادئة للأذكار والأدعية والحكم والأحاديث.';
+    const shareTitle = 'راحة النفوس والقلوب';
+    const shareText = 'تطبيق راحة النفوس والقلوب — واحتك الهادئة للأذكار والأدعية والحكم والأحاديث.';
     const shareUrl = window.location.href;
     try {
       if (typeof navigator !== 'undefined' && navigator.share) {
@@ -789,7 +794,6 @@ export default function App() {
         onPause={() => setOpeningPlaying(false)}
         onEnded={() => {
           setOpeningPlaying(false);
-          markOpeningAyahSeen();
           setOpeningBannerVisible(false);
         }}
         onError={handleOpeningAudioError}
@@ -803,7 +807,7 @@ export default function App() {
             onClick={() => setSelectedCategoryId(null)}
             className="font-display text-lg sm:text-xl font-bold text-[#1C2420] dark:text-[#EDF2EE] whitespace-nowrap shrink-0 hover:opacity-80 transition-opacity"
           >
-            راحة النفوس والقلوب (ب)
+            راحة النفوس والقلوب
           </button>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -1066,6 +1070,7 @@ export default function App() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
+                        data-opening-ayah-toggle="true"
                         onClick={() => void handleToggleOpeningAyah()}
                         className={`min-h-[42px] px-3.5 rounded-xl border text-xs sm:text-sm font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap ${
                           openingPlaying

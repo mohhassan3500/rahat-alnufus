@@ -44,6 +44,7 @@ export interface PlayAudioOptions {
   ownerKey?: string;
   type?: TtsCardType;
   cardId?: string | number;
+  preferRecorded?: boolean;
   onToast?: (message: string) => void;
 }
 

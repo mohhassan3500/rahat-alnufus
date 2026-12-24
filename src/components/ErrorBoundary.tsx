@@ -27,7 +27,7 @@ export class ErrorBoundary extends Component<Props, State> {
           className="min-h-screen bg-[#F6F7F4] dark:bg-[#0E1311] text-[#1C2420] dark:text-[#EDF2EE] flex items-center justify-center p-6"
         >
           <div className="max-w-sm w-full bg-white dark:bg-[#171F1B] rounded-3xl border border-stone-200 dark:border-stone-800 p-6 text-center space-y-4 shadow-sm">
-            <h1 className="font-display text-2xl font-bold">راحة النفوس والقلوب (ب)</h1>
+            <h1 className="font-display text-2xl font-bold">راحة النفوس والقلوب</h1>
             <p className="text-sm text-stone-600 dark:text-stone-400 leading-relaxed">
               حدث عارض مؤقت أثناء عرض الصفحة. اضغط على الزر أدناه لإعادة فتح التطبيق بسلاسة.
             </p>

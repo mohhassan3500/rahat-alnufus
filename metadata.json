@@ -1,5 +1,5 @@
 {
-  "name": "راحة النفوس والقلوب (ب)",
+  "name": "راحة النفوس والقلوب",
   "description": "تطبيق روحاني هادئ للاستماع وإدارة الأذكار والأدعية والحكم والأحاديث والوسائط الدينية المهدئة للقلب.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

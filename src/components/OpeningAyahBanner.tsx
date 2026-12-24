@@ -52,7 +52,7 @@ export function OpeningAyahBanner({
               </p>
             ) : autoplayBlocked && !isPlaying ? (
               <p className="text-xs text-stone-600 dark:text-stone-300">
-                اضغط للاستماع إلى التلاوة الافتتاحية (المتصفح يمنع التشغيل التلقائي للصوت قبل التفاعل).
+                المتصفح ينتظر أول لمسة على الشاشة لتشغيل الآية تلقائياً، أو اضغط الزر أدناه للاستماع فوراً.
               </p>
             ) : null}
           </div>
@@ -60,6 +60,7 @@ export function OpeningAyahBanner({
 
         <button
           type="button"
+          data-opening-ayah-dismiss="true"
           onClick={onDismiss}
           aria-label="إغلاق التلاوة الافتتاحية"
           className="min-h-[40px] min-w-[40px] rounded-xl text-stone-500 dark:text-stone-400 hover:bg-white/70 dark:hover:bg-stone-800/70 flex items-center justify-center shrink-0 transition-colors"
@@ -71,6 +72,7 @@ export function OpeningAyahBanner({
       <div className="mt-3 flex items-center gap-2.5 flex-wrap pr-0 sm:pr-14">
         <button
           type="button"
+          data-opening-ayah-toggle="true"
           onClick={onTogglePlay}
           className="min-h-[42px] px-4 rounded-xl bg-[#156C36] text-white text-xs sm:text-sm font-semibold hover:bg-[#11572B] active:scale-[0.98] transition-all flex items-center gap-2 whitespace-nowrap"
         >
@@ -89,6 +91,7 @@ export function OpeningAyahBanner({
 
         <button
           type="button"
+          data-opening-ayah-dismiss="true"
           onClick={onDismiss}
           className="min-h-[42px] px-3.5 rounded-xl border border-[#CFE7D6] dark:border-[#244230] bg-white/80 dark:bg-[#171F1B] text-stone-700 dark:text-stone-200 text-xs sm:text-sm font-medium hover:bg-white dark:hover:bg-[#1E2823] transition-colors whitespace-nowrap"
         >
