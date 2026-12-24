@@ -799,6 +799,29 @@ export default function App() {
         onError={handleOpeningAudioError}
       />
 
+      {/* Serene Quranic Ayah Calligraphy Image at the Very Top Before Header */}
+      {!activeCategory && (
+        <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 pt-4 pb-2">
+          <div className="rounded-3xl border border-stone-200/80 dark:border-stone-800 bg-[#0B2239] overflow-hidden shadow-xs flex items-center justify-center relative min-h-[300px] sm:min-h-[340px]">
+            {!heroImgFailed ? (
+              <img
+                src={HERO_IMAGE_PATH}
+                alt="الذين آمنوا وتطمئن قلوبهم بذكر الله"
+                referrerPolicy="no-referrer"
+                onError={() => setHeroImgFailed(true)}
+                className="w-full h-[300px] sm:h-[340px] object-cover object-[50%_62%]"
+              />
+            ) : (
+              <div className="w-full h-full min-h-[260px] bg-[#0B2239] flex items-center justify-center p-6 text-center">
+                <p className="font-display text-2xl font-bold text-white">
+                  الَّذِينَ آمَنُوا وَتَطْمَئِنُّ قُلُوبُهُمْ بِذِكْرِ اللَّهِ
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Compact Sticky Top Bar (52px) */}
       <header className="sticky top-0 z-30 h-[52px] bg-[#F6F7F4]/90 dark:bg-[#0E1311]/90 backdrop-blur-md border-b border-stone-200/70 dark:border-stone-800/80">
         <div className="max-w-5xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3">
@@ -1029,28 +1052,9 @@ export default function App() {
               }}
             />
 
-            {/* Attached Serene Calligraphy Welcome Card at Beginning of App */}
+            {/* Welcome Card */}
             <section className="rounded-3xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#171F1B] overflow-hidden shadow-xs">
-              <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
-                <div className="md:col-span-5 bg-[#0B2239] flex items-center justify-center overflow-hidden relative min-h-[300px] sm:min-h-[340px] md:min-h-[340px]">
-                  {!heroImgFailed ? (
-                    <img
-                      src={HERO_IMAGE_PATH}
-                      alt="الذين آمنوا وتطمئن قلوبهم بذكر الله"
-                      referrerPolicy="no-referrer"
-                      onError={() => setHeroImgFailed(true)}
-                      className="w-full h-[300px] sm:h-[340px] md:h-full md:absolute md:inset-0 object-cover object-[50%_62%]"
-                    />
-                  ) : (
-                    <div className="w-full h-full min-h-[260px] bg-[#0B2239] flex items-center justify-center p-6 text-center">
-                      <p className="font-display text-2xl font-bold text-white">
-                        الَّذِينَ آمَنُوا وَتَطْمَئِنُّ قُلُوبُهُمْ بِذِكْرِ اللَّهِ
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <div className="md:col-span-7 p-5 sm:p-7 flex flex-col justify-center gap-4">
+              <div className="p-5 sm:p-7 flex flex-col justify-center gap-4">
                   <div className="space-y-2">
                     <h1 className="font-display text-2xl sm:text-4xl font-bold text-[#1C2420] dark:text-[#EDF2EE] leading-tight">
                       واحتك الهادئة للذكر والطمأنينة
@@ -1106,7 +1110,6 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-              </div>
             </section>
 
             {/* Colorful Category Cards Grid */}
@@ -1182,6 +1185,12 @@ export default function App() {
             </section>
           </div>
         )}
+
+        <footer className="mt-8 pt-4 text-center">
+          <p className="text-xs text-stone-500 dark:text-stone-400">
+            فكرة وإعداد: د/ محمد حسن — صدقة جارية بإذن الله
+          </p>
+        </footer>
       </main>
 
       {/* Always-Visible Bottom Bar (Home + Upload Files + Upload Link) */}
